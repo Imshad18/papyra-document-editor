@@ -1,0 +1,21 @@
+# build output
+build/
+dist/
+installer/Output/
+*.spec.bak
+
+# generated assets
+assets/papyra.ico
+
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
