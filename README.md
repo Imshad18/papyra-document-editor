@@ -14,33 +14,77 @@ those file types.
 
 ---
 
-## Install
+## Quick install
+
+**Recommended for everyone.** Works whether or not Windows Smart App Control
+is switched on, and never asks for administrator rights.
+
+### 1. Install Python
+
+Get it from [python.org/downloads](https://www.python.org/downloads/) and run
+the installer. **Tick "Add python.exe to PATH"** on the first screen — this is
+the one step people miss.
+
+Already have it? Check by opening a Command Prompt and typing
+`python --version`. Anything from 3.10 up is fine.
+
+### 2. Download Papyra
+
+Either clone it:
 
 ```bat
-build.bat installer     :: build the app and compile Setup.exe (needs Inno Setup 6)
+git clone https://github.com/Imshad18/papyra.git
+cd papyra
 ```
 
-Then run `installer\Output\Papyra-1.0.0-Setup.exe`.
+or, without Git: click the green **Code** button on the repository page →
+**Download ZIP**, right-click the file → **Extract All**, then open the
+extracted folder.
 
-No Inno Setup? Build and install in place instead:
+### 3. Run the installer
 
-```bat
-build.bat
-install-portable.bat
-```
-
-If Windows 11 **Smart App Control** is switched on it will block the built
-`Papyra.exe` no matter how it is signed. Install the source build instead —
-same app, launched by Python, which Smart App Control trusts:
+Double-click **`install-source.bat`**, or run it from a Command Prompt in that
+folder:
 
 ```bat
 install-source.bat
 ```
 
-That copies the app to `%LOCALAPPDATA%\Papyra`, adds Start-menu and desktop
-shortcuts and registers the file types. Both routes install per-user, so
-Windows never asks for administrator rights. Uninstall from
-*Settings → Apps*, or with `install-portable.bat /uninstall`.
+It installs the dependencies, copies Papyra to `%LOCALAPPDATA%\Papyra`, and
+creates Start-menu and desktop shortcuts. Takes a minute or two the first
+time, mostly downloading Qt.
+
+### 4. Open it
+
+Launch **Papyra** from the desktop or Start menu, or right-click any `.docx`
+or `.xlsx` file → **Open with** → **Papyra Editor**.
+
+**To uninstall:** run `install-source.bat /uninstall` from the same folder. It
+removes the shortcuts, the file-type entries and the installed copy.
+
+---
+
+## Other ways to install
+
+### Build a standalone .exe
+
+Produces a self-contained app folder that does not need Python installed:
+
+```bat
+build.bat                :: creates dist\Papyra\Papyra.exe
+install-portable.bat     :: installs it, with shortcuts and file types
+```
+
+For a real Setup.exe, install [Inno Setup 6](https://jrsoftware.org/isdl.php)
+and run `build.bat installer` instead, then run
+`installer\Output\Papyra-1.0.0-Setup.exe`.
+
+> **Heads-up:** Windows 11 **Smart App Control** blocks the built
+> `Papyra.exe` no matter how it is signed, because it only trusts publishers
+> Windows already recognises. If you hit that, use the quick install above —
+> it runs the same app through Python, which is trusted. See
+> ["Smart App Control blocked an app"](#smart-app-control-blocked-an-app-that-may-be-unsafe)
+> below.
 
 ### Requirements to build
 

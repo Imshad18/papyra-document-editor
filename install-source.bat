@@ -29,7 +29,7 @@ if not defined PY (
 if not defined PY (
     echo ERROR: Python 3.10+ was not found on PATH.
     echo        Install it from https://www.python.org/downloads/ and retry.
-    exit /b 1
+    goto :fail
 )
 
 if /i "%~1"=="/uninstall" goto :uninstall
@@ -42,7 +42,7 @@ echo Installing dependencies...
 %PY% -m pip install --quiet --disable-pip-version-check -r requirements.txt
 if errorlevel 1 (
     echo ERROR: pip could not install the dependencies.
-    exit /b 1
+    goto :fail
 )
 
 echo Generating the application icon...
@@ -57,7 +57,7 @@ copy /y "run_papyra.py"  "%TARGET%\" >nul
 copy /y "requirements.txt" "%TARGET%\" >nul
 if not exist "%TARGET%\run_papyra.py" (
     echo ERROR: copy failed.
-    exit /b 1
+    goto :fail
 )
 
 REM ---- resolve pythonw.exe, so no console window appears ---------------
@@ -81,6 +81,17 @@ echo Papyra installed.
 echo   - Start menu:  Papyra
 echo   - Right-click any .docx/.xlsx file, then "Open with" - "Papyra Editor"
 echo.
+call :pause_if_clicked
+goto :eof
+
+:fail
+echo.
+call :pause_if_clicked
+exit /b 1
+
+:pause_if_clicked
+REM  keep the window open when the file was double-clicked in Explorer
+echo %cmdcmdline% | find /i "%~nx0" >nul && pause
 goto :eof
 
 :uninstall
