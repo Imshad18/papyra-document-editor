@@ -45,8 +45,8 @@ from source instead; that goes through `python.exe`, which Windows already
 trusts:
 
 ```bat
-git clone https://github.com/Imshad18/papyra.git
-cd papyra
+git clone https://github.com/Imshad18/papyra-document-editor.git
+cd papyra-document-editor
 install-deps.bat
 Papyra.bat
 ```
@@ -60,8 +60,8 @@ reinstall.
 ## Linux
 
 ```bash
-git clone https://github.com/Imshad18/papyra.git
-cd papyra
+git clone https://github.com/Imshad18/papyra-document-editor.git
+cd papyra-document-editor
 pip install -r requirements.txt
 python3 run_papyra.py
 ```
