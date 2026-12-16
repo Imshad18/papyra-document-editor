@@ -643,7 +643,28 @@ class PageRuler(QWidget):
                 ("left", zero + left, False),
                 ("right", paper_left + g.page_w - g.right - right, False)]
 
+    def _margin_edges(self):
+        """The two margin boundaries, where the shaded band meets the page."""
+        m = self._metrics()
+        if m is None:
+            return []
+        g, paper_left = m
+        return [("margin-left", paper_left + g.left),
+                ("margin-right", paper_left + g.page_w - g.right)]
+
     def _hit(self, x: float, y: float):
+        """What is under the pointer.
+
+        The indent triangles sit against the top and bottom edges of the
+        ruler; the band between them belongs to the margin boundaries, so
+        both can be grabbed even where they line up at the same x.
+        """
+        band = self.HEIGHT / 3.0
+        if band <= y <= self.HEIGHT - band:
+            for name, mx in self._margin_edges():
+                if abs(mx - x) <= self.HANDLE - 2:
+                    return name
+
         on_top = y < self.HEIGHT / 2
         best, best_dx = None, self.HANDLE + 1
         for name, hx, top in self._handles():
@@ -654,6 +675,10 @@ class PageRuler(QWidget):
                 dx += self.HANDLE * 0.75      # wrong half: only a fallback
             if dx < best_dx:
                 best, best_dx = name, dx
+        if best is None:
+            for name, mx in self._margin_edges():
+                if abs(mx - x) <= self.HANDLE - 2:
+                    return name
         return best
 
     def mousePressEvent(self, event):
@@ -666,9 +691,21 @@ class PageRuler(QWidget):
     def mouseMoveEvent(self, event):
         pos = event.position()
         if self._drag is None:
-            near = self._hit(pos.x(), pos.y()) is not None
-            self.setCursor(Qt.CursorShape.SizeHorCursor if near
-                           else Qt.CursorShape.ArrowCursor)
+            hit = self._hit(pos.x(), pos.y())
+            if hit is None:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+                self.setToolTip("")
+            else:
+                self.setCursor(Qt.CursorShape.SplitHCursor
+                               if hit.startswith("margin-")
+                               else Qt.CursorShape.SizeHorCursor)
+                self.setToolTip({
+                    "margin-left": "Drag to change the left page margin",
+                    "margin-right": "Drag to change the right page margin",
+                    "first": "First-line indent",
+                    "left": "Left indent",
+                    "right": "Right indent",
+                }.get(hit, ""))
             return
         self._apply_drag(pos.x())
         event.accept()
@@ -678,6 +715,9 @@ class PageRuler(QWidget):
         if m is None:
             return
         g, paper_left = m
+        if self._drag.startswith("margin-"):
+            self._drag_margin(x, g, paper_left)
+            return
         scale = g.scale / BASE_DPI          # ruler pixels -> document pixels
         snap = g.scale / 8.0                # eighth of an inch, like Word
         usable = g.page_w - g.left - g.right
@@ -720,6 +760,26 @@ class PageRuler(QWidget):
         self.canvas.setTextCursor(cursor)
         self.canvas.viewport().update()
         self.update()
+
+    def _drag_margin(self, x: float, g, paper_left: float):
+        """Drag a page margin, the way the ruler does in Word."""
+        page = self.canvas.page
+        step = 0.125                              # eighth of an inch
+        if self._drag == "margin-left":
+            inches = (x - paper_left) / g.scale
+            limit = page.width_in - page.margin_right - 0.5
+            page.margin_left = max(0.0, min(limit, round(inches / step) * step))
+        else:
+            inches = (paper_left + g.page_w - x) / g.scale
+            limit = page.width_in - page.margin_left - 0.5
+            page.margin_right = max(0.0, min(limit, round(inches / step) * step))
+        self.canvas.set_page_setup(page)
+        self.update()
+        window = self.window()
+        if hasattr(window, "statusBar"):
+            window.statusBar().showMessage(
+                f"Margins: left {page.margin_left:.2f}in, "
+                f"right {page.margin_right:.2f}in", 2000)
 
     def mouseReleaseEvent(self, _event):
         self._drag = None
