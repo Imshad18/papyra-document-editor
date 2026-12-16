@@ -1,7 +1,7 @@
 """Qt model/delegate layer over the workbook data model."""
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (QCompleter, QLineEdit, QStyledItemDelegate)
 
@@ -156,21 +156,79 @@ def _error_help(code: str) -> str:
     }.get(code, code)
 
 
+ARROW_KEYS = (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up,
+              Qt.Key.Key_Down)
+
+
+class CellEditor(QLineEdit):
+    """The in-cell editor, with the two modes every spreadsheet has.
+
+    *Enter mode* is what you get by starting to type in a cell: an arrow
+    key stores what you typed and moves to the next cell, so you can fill
+    a row without reaching for the mouse or Tab.
+
+    *Edit mode* is what you get from F2 or a double-click: the arrows
+    move the caret through the text instead, because you came here to
+    change what is already in the cell. F2 switches from the first to
+    the second, as it does in Excel.
+
+    A formula stays in edit mode whatever started it - committing half a
+    formula because the caret was moved would lose the user's work.
+    """
+
+    moveRequested = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._enter_mode = False
+
+    def begin_typing(self):
+        self._enter_mode = True
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key == Qt.Key.Key_F2:
+            self._enter_mode = False
+            return
+        plain = not (event.modifiers() & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.ShiftModifier))
+        if (self._enter_mode and key in ARROW_KEYS and plain
+                and not self.text().startswith("=")
+                and not (self.completer() is not None
+                         and self.completer().popup().isVisible())):
+            self.moveRequested.emit(key)
+            return
+        super().keyPressEvent(event)
+
+
 class CellDelegate(QStyledItemDelegate):
     """Editor with function auto-completion for formulas."""
+
+    #: asked for by the editor when an arrow key should move the selection
+    moveCurrent = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._names = [n + "(" for n in function_names()]
 
     def createEditor(self, parent, option, index):
-        editor = QLineEdit(parent)
+        editor = CellEditor(parent)
         completer = QCompleter(self._names, editor)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
         editor.setCompleter(completer)
         editor.setFrame(False)
+        editor.moveRequested.connect(
+            lambda key, widget=editor: self._commit_and_move(widget, key))
         return editor
+
+    def _commit_and_move(self, editor, key):
+        self.commitData.emit(editor)
+        self.closeEditor.emit(editor,
+                              QStyledItemDelegate.EndEditHint.NoHint)
+        self.moveCurrent.emit(key)
 
     def setEditorData(self, editor, index):
         editor.setText(index.data(Qt.ItemDataRole.EditRole) or "")

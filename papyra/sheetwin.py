@@ -125,8 +125,35 @@ class SheetView(QTableView):
                 focus = QApplication.focusWidget()
                 if isinstance(focus, QLineEdit):
                     focus.setText(event.text())
+                    # started by typing, so the arrow keys should store the
+                    # value and move on, the way they do in Excel
+                    if hasattr(focus, "begin_typing"):
+                        focus.begin_typing()
                 return
         super().keyPressEvent(event)
+
+    def move_current(self, key):
+        """Move the selection one cell in the direction of *key*."""
+        index = self.currentIndex()
+        if not index.isValid():
+            return
+        row, column = index.row(), index.column()
+        if key == Qt.Key.Key_Left:
+            column -= 1
+        elif key == Qt.Key.Key_Right:
+            column += 1
+        elif key == Qt.Key.Key_Up:
+            row -= 1
+        elif key == Qt.Key.Key_Down:
+            row += 1
+        model = self.model()
+        row = max(0, min(model.rowCount() - 1, row))
+        column = max(0, min(model.columnCount() - 1, column))
+        target = model.index(row, column)
+        if target.isValid():
+            self.setCurrentIndex(target)
+            self.scrollTo(target)
+        self.setFocus()
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -152,7 +179,9 @@ class SheetWindow(QMainWindow):
         self.view = SheetView(self)
         self.model = SheetModel(self.wb, self.wb.sheets[0], self)
         self.view.setModel(self.model)
-        self.view.setItemDelegate(CellDelegate(self))
+        self.delegate = CellDelegate(self)
+        self.delegate.moveCurrent.connect(self.view.move_current)
+        self.view.setItemDelegate(self.delegate)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.view.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                   | QAbstractItemView.EditTrigger.EditKeyPressed
