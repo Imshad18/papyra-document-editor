@@ -48,6 +48,13 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/smoke_test.py
 
+      - name: Generate the application icon
+        # assets/papyra.ico is generated, not committed, and PyInstaller
+        # needs it both as the exe icon and as bundled data
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python build_tools/make_icon.py
+
       - name: Build Papyra.exe
         run: pyinstaller --noconfirm --clean Papyra-onefile.spec
 
