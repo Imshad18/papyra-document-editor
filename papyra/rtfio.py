@@ -44,8 +44,8 @@ ALIGN = {"ql": "left", "qc": "center", "qr": "right", "qj": "justify"}
 
 class _State:
     __slots__ = ("bold", "italic", "underline", "strike", "size", "font",
-                 "color", "align", "left", "right", "first", "super", "sub",
-                 "skip", "uc", "hidden", "space_before", "space_after")
+                 "color", "back", "align", "left", "right", "first", "super",
+                 "sub", "skip", "uc", "hidden", "space_before", "space_after")
 
     def __init__(self):
         self.bold = self.italic = self.underline = self.strike = False
@@ -53,6 +53,7 @@ class _State:
         self.size = None
         self.font = None
         self.color = None
+        self.back = None
         self.align = "left"
         self.left = self.right = self.first = 0
         self.space_before = self.space_after = 0
@@ -67,7 +68,8 @@ class _State:
 
     def char_key(self):
         return (self.bold, self.italic, self.underline, self.strike,
-                self.size, self.font, self.color, self.super, self.sub)
+                self.size, self.font, self.color, self.back, self.super,
+                self.sub)
 
     def para_key(self):
         return (self.align, self.left, self.right, self.first,
@@ -176,7 +178,7 @@ def _apply(state: _State, word: str, num) -> str:
     if word == "plain":
         state.bold = state.italic = state.underline = state.strike = False
         state.super = state.sub = False
-        state.size = state.color = None
+        state.size = state.color = state.back = None
         return "change"
     if word == "b":
         state.bold = num != 0
@@ -194,6 +196,8 @@ def _apply(state: _State, word: str, num) -> str:
         state.font = num
     elif word == "cf":
         state.color = num
+    elif word in ("chcbpat", "cb", "highlight"):
+        state.back = num if num else None
     elif word == "super":
         state.super = num != 0
     elif word == "sub":
@@ -320,6 +324,9 @@ def _run_html(state: _State, text: str, fonts, colors) -> str:
     colour = colors.get(state.color)
     if colour and colour != "#000000":
         css.append(f"color:{colour}")
+    shade = colors.get(state.back)
+    if shade and shade != "#ffffff":
+        css.append(f"background-color:{shade}")
     if state.super:
         text = f"<sup>{text}</sup>"
     if state.sub:
@@ -351,6 +358,25 @@ def _rtf_escape(text: str) -> str:
     return "".join(out)
 
 
+def _has_background(cf) -> bool:
+    """True only when a background was really set on this run.
+
+    Qt hands back a valid black brush for runs that were never given one,
+    so testing the colour shades the whole document black. The format
+    property is the only reliable answer.
+    """
+    from PySide6.QtGui import QTextFormat
+    if not cf.hasProperty(QTextFormat.Property.BackgroundBrush):
+        return False
+    brush = cf.background()
+    return (brush.style() != Qt_NoBrush and brush.color().isValid()
+            and brush.color().alpha() > 0
+            and brush.color().name().lower() != "#ffffff")
+
+
+Qt_NoBrush = 0
+
+
 def qdocument_to_rtf(qdoc, page=None) -> str:
     from PySide6.QtGui import QTextTable
 
@@ -364,9 +390,15 @@ def qdocument_to_rtf(qdoc, page=None) -> str:
         return fonts.index(name)
 
     def color_index(name: str) -> int:
+        """RTF colour number for *name*.
+
+        The colour table is written as ``{\\colortbl;...}``: that leading
+        semicolon is an empty "use the default" entry, so the first real
+        colour is number 1, not 0.
+        """
         if name not in colors:
             colors.append(name)
-        return colors.index(name)
+        return colors.index(name) + 1
 
     body: list[str] = []
 
@@ -415,6 +447,11 @@ def qdocument_to_rtf(qdoc, page=None) -> str:
                     col = cf.foreground().color()
                     if cf.foreground().style() != 0 and col.isValid():
                         run.append(f"\\cf{color_index(col.name())}")
+                    if _has_background(cf):
+                        back = cf.background().color()
+                        # \chshdng0\chcbpat is how RTF shades a run
+                        run.append(
+                            f"\\chshdng0\\chcbpat{color_index(back.name())}")
                     va = cf.verticalAlignment()
                     if va == 1:
                         run.append("\\super")

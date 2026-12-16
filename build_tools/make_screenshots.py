@@ -78,6 +78,10 @@ def main() -> int:
     from papyra.sheetwin import SheetWindow
     from papyra.wordwin import WordWindow
 
+    # the capture flips a few preferences; put the user's own back after
+    touched = ("ui/dark", "writer/zoom", "writer/ruler")
+    saved = {key: settings.get(key) for key in touched}
+
     def shot(name, scheme, build, width=1440, height=940):
         app.styleHints().setColorScheme(scheme)
         for _ in range(6):
@@ -128,6 +132,13 @@ def main() -> int:
     shot("writer-light.png", Qt.ColorScheme.Light, lambda c: writer(c, False))
     shot("writer-dark.png", Qt.ColorScheme.Dark, lambda c: writer(c, True))
     shot("sheets-light.png", Qt.ColorScheme.Light, sheets, 1440, 820)
+
+    for key, value in saved.items():
+        if value is None:
+            settings.store().remove(key)
+        else:
+            settings.put(key, value)
+    print("restored:", {k: v for k, v in saved.items()})
     return 0
 
 
