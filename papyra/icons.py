@@ -295,89 +295,90 @@ def app_icon(size=64) -> QIcon:
 
 
 def _app_pixmap(s: int) -> QPixmap:
-    from PySide6.QtGui import QLinearGradient
+    """Draw the app icon at one size.
+
+    The proportions change with the size on purpose: at 16 pixels a page
+    with a folded corner, ruled lines and a slim pen turns into a smudge,
+    so small sizes get a bigger page, fewer and thicker lines, and a
+    chunkier pen with a dark outline to keep it separate from the paper.
+    """
+    import math
 
     pm = _pixmap(s)
     p = _painter(pm)
-    tiny = s < 24
+    small = s < 28
+    tiny = s < 20
 
-    # rounded tile behind the page
-    tile = QRectF(s * 0.045, s * 0.045, s * 0.91, s * 0.91)
-    grad = QLinearGradient(tile.topLeft(), tile.bottomRight())
-    grad.setColorAt(0.0, QColor("#5b6ee1"))
-    grad.setColorAt(1.0, QColor("#3b47ad"))
+    # tile
+    tile = QRectF(s * 0.02, s * 0.02, s * 0.96, s * 0.96)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(grad))
-    p.drawRoundedRect(tile, s * 0.22, s * 0.22)
+    p.setBrush(QBrush(QColor("#4455d4")))
+    p.drawRoundedRect(tile, s * 0.23, s * 0.23)
 
-    # the sheet of paper, with a folded top-right corner
-    pw, ph = s * 0.50, s * 0.62
-    px, py = s * 0.20, s * 0.17
-    fold = s * 0.16
+    # page - larger and squarer when small, so it still reads as paper
+    pw = s * (0.60 if small else 0.52)
+    ph = s * (0.66 if small else 0.64)
+    px = s * (0.13 if small else 0.17)
+    py = s * (0.16 if small else 0.17)
+    fold = 0.0 if tiny else s * (0.15 if small else 0.17)
+
     page = QPainterPath()
     page.moveTo(px, py)
     page.lineTo(px + pw - fold, py)
-    page.lineTo(px + pw, py + fold)
+    if fold:
+        page.lineTo(px + pw, py + fold)
     page.lineTo(px + pw, py + ph)
     page.lineTo(px, py + ph)
     page.closeSubpath()
     p.setBrush(QBrush(QColor("#ffffff")))
     p.drawPath(page)
+    if fold:
+        corner = QPainterPath()
+        corner.moveTo(px + pw - fold, py)
+        corner.lineTo(px + pw, py + fold)
+        corner.lineTo(px + pw - fold, py + fold)
+        corner.closeSubpath()
+        p.setBrush(QBrush(QColor("#b9c2ee")))
+        p.drawPath(corner)
 
-    corner = QPainterPath()
-    corner.moveTo(px + pw - fold, py)
-    corner.lineTo(px + pw, py + fold)
-    corner.lineTo(px + pw - fold, py + fold)
-    corner.closeSubpath()
-    p.setBrush(QBrush(QColor("#c9d0f2")))
-    p.drawPath(corner)
+    # ruled lines: two fat ones when small, three fine ones when large
+    rows = (0.40, 0.66) if small else (0.36, 0.53, 0.70)
+    widths = (0.74, 0.50) if small else (0.74, 0.74, 0.48)
+    p.setPen(QPen(QColor("#7c86b4"), max(1.0, s * (0.075 if small else 0.045)),
+                  Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    lx = px + pw * 0.16
+    for y_frac, w_frac in zip(rows, widths):
+        y = py + ph * y_frac
+        p.drawLine(QPointF(lx, y), QPointF(lx + pw * 0.70 * (w_frac / 0.74), y))
 
-    # ruled lines of writing
-    if not tiny:
-        p.setPen(QPen(QColor("#8e97b8"), max(1.0, s * 0.035),
-                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        lx = px + pw * 0.16
-        for i, frac in enumerate((0.72, 0.72, 0.52)):
-            y = py + ph * (0.40 + i * 0.19)
-            p.drawLine(QPointF(lx, y), QPointF(lx + pw * frac * 0.86, y))
-    else:
-        p.setPen(QPen(QColor("#8e97b8"), 1.0))
-        for i in range(2):
-            y = py + ph * (0.46 + i * 0.26)
-            p.drawLine(QPointF(px + pw * 0.18, y), QPointF(px + pw * 0.78, y))
-
-    # the pen, lying across the lower-right corner
-    body = QPainterPath()
-    tipx, tipy = s * 0.47, s * 0.86
-    topx, topy = s * 0.86, s * 0.40
-    width = s * 0.115
-    import math
-    angle = math.atan2(topy - tipy, topx - tipx)
+    # pen, thicker and outlined so it never merges into the page
+    tip = QPointF(s * (0.40 if small else 0.44), s * 0.90)
+    top = QPointF(s * 0.90, s * (0.34 if small else 0.38))
+    width = s * (0.20 if small else 0.145)
+    angle = math.atan2(top.y() - tip.y(), top.x() - tip.x())
     nx, ny = -math.sin(angle) * width / 2, math.cos(angle) * width / 2
-    shoulder = 0.80
-    sx = tipx + (topx - tipx) * (1 - shoulder) * 0.22
-    sy = tipy + (topy - tipy) * (1 - shoulder) * 0.22
-    body.moveTo(tipx, tipy)
+    neck = 0.26 if small else 0.20
+    sx = tip.x() + (top.x() - tip.x()) * neck
+    sy = tip.y() + (top.y() - tip.y()) * neck
+
+    body = QPainterPath()
+    body.moveTo(tip)
     body.lineTo(sx + nx, sy + ny)
-    body.lineTo(topx + nx, topy + ny)
-    body.lineTo(topx - nx, topy - ny)
+    body.lineTo(top.x() + nx, top.y() + ny)
+    body.lineTo(top.x() - nx, top.y() - ny)
     body.lineTo(sx - nx, sy - ny)
     body.closeSubpath()
-
-    pen_grad = QLinearGradient(QPointF(tipx, tipy), QPointF(topx, topy))
-    pen_grad.setColorAt(0.0, QColor("#f0b429"))
-    pen_grad.setColorAt(1.0, QColor("#f7d070"))
-    p.setBrush(QBrush(pen_grad))
-    p.setPen(QPen(QColor("#9a6b00"), max(0.6, s * 0.012)))
+    p.setBrush(QBrush(QColor("#f5b921")))
+    p.setPen(QPen(QColor("#2b2f45"), max(1.0, s * 0.045)))
     p.drawPath(body)
 
-    # the nib
+    # dark nib
     nib = QPainterPath()
-    nib.moveTo(tipx, tipy)
-    nib.lineTo(sx + nx * 0.9, sy + ny * 0.9)
-    nib.lineTo(sx - nx * 0.9, sy - ny * 0.9)
+    nib.moveTo(tip)
+    nib.lineTo(sx + nx * 0.92, sy + ny * 0.92)
+    nib.lineTo(sx - nx * 0.92, sy - ny * 0.92)
     nib.closeSubpath()
-    p.setBrush(QBrush(QColor("#2f3545")))
+    p.setBrush(QBrush(QColor("#2b2f45")))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawPath(nib)
 

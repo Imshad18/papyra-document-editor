@@ -374,7 +374,25 @@ class AssociationDialog(QDialog):
         self._refresh_status()
 
 
+def _claim_windows_identity():
+    """Tell Windows this process is Papyra, not Python.
+
+    Running from source means the host process is pythonw.exe, and the
+    taskbar shows the host's icon and groups our windows under Python
+    unless we declare our own Application User Model ID first.
+    """
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "Shadab.Papyra.Editor.1")
+    except Exception:
+        pass
+
+
 def build_application(argv) -> tuple[QApplication, AppContext]:
+    _claim_windows_identity()
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus, False)
     qapp = QApplication(argv)
     qapp.setApplicationName("Papyra")
