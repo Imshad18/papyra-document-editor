@@ -418,10 +418,6 @@ class WordWindow(QMainWindow):
         sb.addWidget(self.lbl_pos)
         sb.addWidget(self.lbl_info, 1)
 
-        credit = QLabel("Papyra — by Shadab")
-        credit.setStyleSheet("color:palette(mid);padding-right:8px")
-        sb.addPermanentWidget(credit)
-
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(25, 500)
         self.zoom_slider.setValue(100)
