@@ -4,13 +4,15 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication
+from PySide6.QtCore import QRect, QSize, Qt, QUrl
+from PySide6.QtGui import (QColor, QDesktopServices, QFont,
+                           QGuiApplication, QPalette)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog,
                                QDialogButtonBox, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QStyle,
+                               QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import docxio, icons, settings, winassoc, xlsxio
 
@@ -195,6 +197,117 @@ class AppContext:
         self.qapp.quit()
 
 
+class RecentDelegate(QStyledItemDelegate):
+    """Draws a recent file as its name with the folder underneath.
+
+    The default list item crams the name and the whole path into one
+    string, which is unreadable once paths get long.
+    """
+
+    PADDING = 10
+
+    def sizeHint(self, option, index):
+        return QSize(0, 46)
+
+    def paint(self, painter, option, index):
+        painter.save()
+        palette = option.palette
+        rect = option.rect
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+
+        # a translucent wash, not the raw Highlight colour - that paints a
+        # solid navy block over the row and buries the text
+        if selected or hovered:
+            wash = QColor(palette.color(QPalette.ColorRole.Highlight))
+            wash.setAlpha(70 if selected else 34)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(wash)
+            painter.drawRoundedRect(rect.adjusted(4, 2, -4, -2), 6, 6)
+
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        left = rect.left() + self.PADDING
+        if icon is not None:
+            size = 22
+            icon.paint(painter, left, rect.top() + (rect.height() - size) // 2,
+                       size, size)
+            left += size + 12
+
+        name = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        folder = index.data(Qt.ItemDataRole.UserRole + 1) or ""
+        text_colour = palette.color(QPalette.ColorRole.Text)
+        dim = QColor(text_colour)
+        dim.setAlpha(140)
+
+        width = rect.right() - left - self.PADDING
+        metrics = painter.fontMetrics()
+
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(text_colour)
+        painter.drawText(
+            QRect(left, rect.top() + 5, width, metrics.height()),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, width))
+
+        font.setBold(False)
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
+        painter.setFont(font)
+        small = painter.fontMetrics()
+        painter.setPen(dim)
+        painter.drawText(
+            QRect(left, rect.top() + 5 + metrics.height() - 2, width,
+                  small.height()),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            small.elidedText(folder, Qt.TextElideMode.ElideMiddle, width))
+        painter.restore()
+
+
+class StartCard(QPushButton):
+    """One of the big choices at the top of the start screen."""
+
+    def __init__(self, title, subtitle, icon, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(96)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding,
+                           QSizePolicy.Policy.Fixed)
+
+        glyph = QLabel()
+        glyph.setPixmap(icon.pixmap(36, 36))
+        glyph.setFixedWidth(44)
+        glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        name = QLabel(title)
+        font = name.font()
+        font.setPointSizeF(font.pointSizeF() + 1.5)
+        font.setBold(True)
+        name.setFont(font)
+
+        detail = QLabel(subtitle)
+        detail.setWordWrap(False)
+        colour = self.palette().color(QPalette.ColorRole.Text)
+        colour.setAlpha(150)
+        detail.setStyleSheet(f"color:rgba({colour.red()},{colour.green()},"
+                             f"{colour.blue()},{colour.alpha()})")
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        text.addWidget(name)
+        text.addWidget(detail)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 12, 14, 12)
+        row.setSpacing(10)
+        row.addWidget(glyph)
+        row.addLayout(text, 1)
+
+        for child in (glyph, name, detail):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
 class StartScreen(QWidget):
     """Shown when the app starts with no file - new/open/recent."""
 
@@ -203,92 +316,146 @@ class StartScreen(QWidget):
         self.ctx = ctx
         self.setWindowTitle("Papyra")
         self.setWindowIcon(icons.app_icon())
-        self.resize(760, 520)
+        self.setMinimumSize(820, 600)
+        self.resize(940, 680)
 
         title = QLabel("Papyra")
-        title.setFont(QFont("Segoe UI", 26, QFont.Weight.DemiBold))
-        subtitle = QLabel("Open, read, edit and convert documents, "
-                          "spreadsheets and PDFs — by Shadab")
-        subtitle.setStyleSheet("color:#666")
+        font = QFont("Segoe UI", 24)
+        font.setWeight(QFont.Weight.DemiBold)
+        title.setFont(font)
 
-        btn_doc = self._big_button("New Document", "Word-style page layout (.docx)",
-                                   icons.doc_icon(size=40, letter="P"),
-                                   self.ctx.new_document)
-        btn_sheet = self._big_button("New Workbook", "Spreadsheet with formulas (.xlsx)",
-                                     icons.grid_icon(size=40), self.ctx.new_workbook)
-        btn_pdf = self._big_button("Open PDF…", "Read, search and print (.pdf)",
-                                   icons.pdf_icon(size=40),
-                                   lambda: self.ctx.open_pdf_dialog(self))
-        btn_open = self._big_button("Open File…", "Any supported document",
-                                    icons.tool_icon("open", size=40),
-                                    lambda: self.ctx.open_dialog(self))
+        subtitle = QLabel("Documents, spreadsheets and PDFs")
+        faded = self.palette().color(QPalette.ColorRole.Text)
+        faded.setAlpha(150)
+        self._dim_css = (f"color:rgba({faded.red()},{faded.green()},"
+                         f"{faded.blue()},{faded.alpha()})")
+        subtitle.setStyleSheet(self._dim_css)
 
-        row = QHBoxLayout()
-        row.addWidget(btn_doc)
-        row.addWidget(btn_sheet)
-        row.addWidget(btn_pdf)
-        row.addWidget(btn_open)
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        for text, detail, icon, slot in (
+            ("New Document", "Word-style pages",
+             icons.doc_icon(size=36, letter="W"), self.ctx.new_document),
+            ("New Workbook", "Sheets and formulas",
+             icons.grid_icon(size=36), self.ctx.new_workbook),
+            ("Open PDF…", "Read and search",
+             icons.pdf_icon(size=36), lambda: self.ctx.open_pdf_dialog(self)),
+            ("Open File…", "Any supported file",
+             icons.tool_icon("open", size=36),
+             lambda: self.ctx.open_dialog(self)),
+        ):
+            card = StartCard(text, detail, icon, self)
+            card.clicked.connect(lambda _=False, fn=slot: fn())
+            cards.addWidget(card)
+
+        heading = QLabel("Recent files")
+        heading_font = heading.font()
+        heading_font.setBold(True)
+        heading.setFont(heading_font)
 
         self.recent = QListWidget()
-        self.recent.setAlternatingRowColors(True)
+        self.recent.setItemDelegate(RecentDelegate(self.recent))
+        self.recent.setAlternatingRowColors(False)
+        self.recent.setMouseTracking(True)
+        self.recent.setUniformItemSizes(True)
+        self.recent.setFrameShape(QListWidget.Shape.NoFrame)
+        self.recent.setVerticalScrollMode(
+            QListWidget.ScrollMode.ScrollPerPixel)
         self.recent.itemActivated.connect(self._open_recent)
-        self.recent.itemDoubleClicked.connect(self._open_recent)
+        self.recent.itemClicked.connect(self._open_recent)
 
-        assoc = QPushButton("Set up “Open with” file associations…")
+        assoc = QPushButton("Set up “Open with”…")
         assoc.clicked.connect(self.ctx.file_associations)
         about = QPushButton("About")
         about.clicked.connect(self.ctx.about)
+        for button in (assoc, about):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setMinimumHeight(30)
+
         bottom = QHBoxLayout()
         bottom.addWidget(assoc)
         bottom.addStretch(1)
         bottom.addWidget(about)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 20)
+        lay.setContentsMargins(30, 26, 30, 20)
+        lay.setSpacing(0)
         lay.addWidget(title)
         lay.addWidget(subtitle)
-        lay.addSpacing(14)
-        lay.addLayout(row)
-        lay.addSpacing(18)
-        lay.addWidget(QLabel("Recent files"))
+        lay.addSpacing(20)
+        lay.addLayout(cards)
+        lay.addSpacing(22)
+        lay.addWidget(heading)
+        lay.addSpacing(6)
         lay.addWidget(self.recent, 1)
+        lay.addSpacing(12)
         lay.addLayout(bottom)
+
+        self._apply_style()
         self.refresh()
 
-    def _big_button(self, title, subtitle, icon, slot):
-        btn = QPushButton()
-        btn.setIcon(icon)
-        btn.setIconSize(icon.availableSizes()[0] if icon.availableSizes() else
-                        btn.iconSize())
-        btn.setText(f"  {title}\n  {subtitle}")
-        btn.setMinimumHeight(84)
-        btn.setStyleSheet("QPushButton{text-align:left;padding:10px;font-size:13px}")
-        btn.clicked.connect(lambda: slot())
-        return btn
+    def _apply_style(self):
+        palette = self.palette()
+        text = palette.color(QPalette.ColorRole.Text)
+        base = palette.color(QPalette.ColorRole.Base)
+        window = palette.color(QPalette.ColorRole.Window)
+        dark = window.lightness() < 128
+
+        card_bg = base.lighter(112) if dark else base
+        hover = base.lighter(130) if dark else QColor("#f3f5fb")
+        border = QColor(text)
+        border.setAlpha(45 if dark else 35)
+
+        self.setStyleSheet(f"""
+            StartCard {{
+                background: {card_bg.name()};
+                border: 1px solid rgba({border.red()},{border.green()},
+                                       {border.blue()},{border.alpha()});
+                border-radius: 10px;
+                text-align: left;
+            }}
+            StartCard:hover {{ background: {hover.name()}; }}
+            StartCard:pressed {{ background: {base.darker(108).name()}; }}
+            QListWidget {{ background: transparent; }}
+        """)
 
     def refresh(self):
         self.recent.clear()
         files = settings.recent_files()
         if not files:
-            item = QListWidgetItem("Nothing opened yet.")
+            item = QListWidgetItem("No recent files yet")
+            item.setData(Qt.ItemDataRole.UserRole + 1,
+                         "Documents you open will appear here")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.recent.addItem(item)
             return
-        for f in files:
-            item = QListWidgetItem(f"{os.path.basename(f)}      {os.path.dirname(f)}")
-            item.setData(Qt.ItemDataRole.UserRole, f)
-            ext = os.path.splitext(f)[1].lower()
+        for path in files:
+            item = QListWidgetItem(os.path.basename(path))
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setData(Qt.ItemDataRole.UserRole + 1, os.path.dirname(path))
+            item.setToolTip(path)
+            ext = os.path.splitext(path)[1].lower()
             if ext in PDF_EXTS:
                 item.setIcon(icons.pdf_icon())
+            elif ext in SHEET_EXTS:
+                item.setIcon(icons.grid_icon())
             else:
-                item.setIcon(icons.grid_icon() if ext in SHEET_EXTS
-                             else icons.doc_icon(letter="W"))
+                item.setIcon(icons.doc_icon(letter="W"))
+            if not os.path.exists(path):
+                item.setData(Qt.ItemDataRole.UserRole + 1,
+                             os.path.dirname(path) + "   (missing)")
             self.recent.addItem(item)
+        self.recent.setCurrentRow(-1)       # nothing pre-selected
 
     def _open_recent(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
-        if path:
-            self.ctx.open_path(path)
+        if not path:
+            return
+        if not os.path.exists(path):
+            QMessageBox.warning(self, "File moved",
+                                f"This file is no longer at:\n{path}")
+            return
+        self.ctx.open_path(path)
 
     def closeEvent(self, event):
         event.accept()

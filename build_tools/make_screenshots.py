@@ -133,6 +133,13 @@ def main() -> int:
     shot("writer-dark.png", Qt.ColorScheme.Dark, lambda c: writer(c, True))
     shot("sheets-light.png", Qt.ColorScheme.Light, sheets, 1440, 820)
 
+    def start_screen(ctx):
+        ctx.show_start_screen()
+        return ctx.start_screen
+
+    shot("start-dark.png", Qt.ColorScheme.Dark, start_screen, 940, 680)
+    shot("start-light.png", Qt.ColorScheme.Light, start_screen, 940, 680)
+
     for key, value in saved.items():
         if value is None:
             settings.store().remove(key)
