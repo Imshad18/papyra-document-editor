@@ -1,0 +1,87 @@
+name: Build and sign Papyra.exe
+
+# Builds the single-file Windows executable and attaches it to a release.
+#
+# Signing is optional and automatic:
+#   * With the Azure Trusted Signing secrets set (below), the exe is signed
+#     with a certificate chained to a root Microsoft already trusts. That is
+#     what SmartScreen and Smart App Control actually require - a self-signed
+#     certificate does not satisfy either of them, on any machine but the one
+#     that created it.
+#   * Without them the exe is still built and published, unsigned.
+#
+# Secrets to set under Settings -> Secrets and variables -> Actions:
+#   AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID
+#   TRUSTED_SIGNING_ENDPOINT      e.g. https://eus.codesigning.azure.net
+#   TRUSTED_SIGNING_ACCOUNT       your Trusted Signing account name
+#   TRUSTED_SIGNING_PROFILE       your certificate profile name
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      # the secrets context is not allowed in a step's `if`, so decide here
+      HAS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Run the test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/smoke_test.py
+
+      - name: Build Papyra.exe
+        run: pyinstaller --noconfirm --clean Papyra-onefile.spec
+
+      - name: Sign with Azure Trusted Signing
+        id: sign
+        if: env.HAS_SIGNING == 'true'
+        uses: azure/trusted-signing-action@v0.5.1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
+          files-folder: dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Report the signature
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature dist\Papyra.exe
+          "status : $($sig.Status)"
+          "signer : $($sig.SignerCertificate.Subject)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Papyra.exe
+          path: dist/Papyra.exe
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Papyra.exe

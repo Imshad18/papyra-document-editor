@@ -32,14 +32,17 @@ app* → browse to `Papyra.exe`.
 
 ### If Windows blocks it
 
-Papyra is not signed with a paid certificate, so Windows may not recognise the
-publisher.
+The published `Papyra.exe` is signed, but with a self-signed certificate, which
+Windows only trusts on a machine where that certificate has been installed. A
+certificate from an authority Microsoft already knows costs money every year;
+until there is one, expect these.
 
 **"Windows protected your PC"** — click *More info*, then *Run anyway*.
 
 **"Smart App Control blocked an app that may be unsafe"** — Smart App Control
-has no *Run anyway* button. Run it from source instead; that goes through
-`python.exe`, which Windows already trusts:
+has no *Run anyway* button, and no self-signed certificate satisfies it. Run it
+from source instead; that goes through `python.exe`, which Windows already
+trusts:
 
 ```bat
 git clone https://github.com/Imshad18/papyra.git
@@ -67,6 +70,26 @@ python3 run_papyra.py
 
 Needs Python 3.10 or newer. Some distributions also need Qt's runtime libraries,
 for example `sudo apt install libxcb-cursor0` on Debian and Ubuntu.
+
+## Building and signing
+
+`build_tools/sign_local.ps1` signs a local build with a self-signed certificate
+and trusts it for the current user, which removes the "unknown publisher"
+warning on that machine only. Pass `-PfxPath` to use a real certificate
+instead.
+
+`.github/workflows/release.yml` builds `Papyra.exe` on every `v*` tag, runs the
+test suite, and signs with [Azure Trusted
+Signing](https://learn.microsoft.com/azure/trusted-signing/) when these
+repository secrets are set — that is the signature SmartScreen and Smart App
+Control actually accept:
+
+```
+AZURE_TENANT_ID  AZURE_CLIENT_ID  AZURE_CLIENT_SECRET
+TRUSTED_SIGNING_ENDPOINT  TRUSTED_SIGNING_ACCOUNT  TRUSTED_SIGNING_PROFILE
+```
+
+Without them it still builds and publishes, unsigned.
 
 ## Licence
 

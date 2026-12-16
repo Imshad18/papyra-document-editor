@@ -79,8 +79,10 @@ if ($PfxPath) {
 
 # ------------------------------------------------------------------- signing
 $targets = @()
-$exe = Join-Path $root "dist\Papyra\Papyra.exe"
-if (Test-Path $exe) { $targets += $exe }
+foreach ($candidate in @("dist\Papyra.exe", "dist\Papyra\Papyra.exe")) {
+    $exe = Join-Path $root $candidate
+    if (Test-Path $exe) { $targets += $exe }
+}
 Get-ChildItem (Join-Path $root "installer\Output") -Filter *.exe -ErrorAction SilentlyContinue |
     ForEach-Object { $targets += $_.FullName }
 
@@ -107,6 +109,20 @@ foreach ($t in $targets) {
 }
 
 Write-Host ""
-Write-Host "Done. Papyra is now signed and trusted on this machine."
-Write-Host "If SmartScreen still warns once, click More info -> Run anyway;"
-Write-Host "it stops asking after that."
+Write-Host ""
+foreach ($t in $targets) {
+    $sig = Get-AuthenticodeSignature -FilePath $t
+    Write-Host ("{0}`n  status : {1}`n  signer : {2}" -f `
+        $t, $sig.Status, $sig.SignerCertificate.Subject)
+}
+
+Write-Host ""
+Write-Host "Signed. What this does and does not do:"
+Write-Host "  * On THIS machine the publisher now shows as Papyra instead of"
+Write-Host "    Unknown, because the certificate was added to your own"
+Write-Host "    CurrentUser trust stores."
+Write-Host "  * On anyone else's machine it changes nothing. A self-signed"
+Write-Host "    certificate is not trusted anywhere it has not been installed,"
+Write-Host "    and SmartScreen will still warn them."
+Write-Host "  * Smart App Control blocks it either way. Only a certificate"
+Write-Host "    from a CA that Microsoft already knows satisfies that."
