@@ -4,4 +4,4 @@ openpyxl>=3.1.5
 xlrd>=2.0.1
 Pillow>=11.0
 lxml>=5.0
-comtypes>=1.4
+comtypes>=1.4; sys_platform == "win32"
