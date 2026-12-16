@@ -15,6 +15,8 @@ A document, spreadsheet and PDF editor for Windows and Linux, by Shadab.
 <details>
 <summary>Start screen, dark mode and Sheets</summary>
 
+![Papyra start screen](docs/screenshots/start-light.png)
+
 ![Papyra Writer in dark mode](docs/screenshots/writer-dark.png)
 
 ![Papyra Sheets](docs/screenshots/sheets-light.png)

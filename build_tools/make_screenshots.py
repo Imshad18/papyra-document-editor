@@ -26,7 +26,8 @@ os.environ.pop("QT_QPA_PLATFORM", None)
 
 from PySide6.QtCore import Qt                                  # noqa: E402
 from PySide6.QtGui import QPalette                             # noqa: E402
-from PySide6.QtWidgets import QApplication                     # noqa: E402
+from PySide6.QtWidgets import (QApplication,                    # noqa: E402
+                               QListWidgetItem)
 
 OUT = os.path.join(REPO, "docs", "screenshots")
 
@@ -59,6 +60,19 @@ treated as urgent rather than routine.</p>
 <p>Everything else is tracking to plan.</p>
 """
 
+#: A screenshot must never show the machine's real recent files. Those are
+#: someone's private documents, clients and folder names, and a screenshot
+#: in a public README publishes all of it. The start screen is captured
+#: against this made-up list instead, and the real one is put back after.
+DEMO_RECENT = [
+    "C:\\Users\\You\\Documents\\Quarterly Business Review.docx",
+    "C:\\Users\\You\\Documents\\Revenue 2026.xlsx",
+    "C:\\Users\\You\\Documents\\Product Handbook.pdf",
+    "C:\\Users\\You\\Documents\\Meeting notes.docx",
+    "C:\\Users\\You\\Documents\\Expenses.csv",
+    "C:\\Users\\You\\Documents\\Contract draft.rtf",
+]
+
 SHEET_ROWS = [
     ["Region", "Q1", "Q2", "Q3", "Total"],
     ["Europe", "980000", "1120000", "1284000", "=SUM(B2:D2)"],
@@ -79,7 +93,7 @@ def main() -> int:
     from papyra.wordwin import WordWindow
 
     # the capture flips a few preferences; put the user's own back after
-    touched = ("ui/dark", "writer/zoom", "writer/ruler")
+    touched = ("ui/dark", "writer/zoom", "writer/ruler", "recentFiles")
     saved = {key: settings.get(key) for key in touched}
 
     def shot(name, scheme, build, width=1440, height=940):
@@ -134,8 +148,25 @@ def main() -> int:
     shot("sheets-light.png", Qt.ColorScheme.Light, sheets, 1440, 820)
 
     def start_screen(ctx):
+        # swap in the made-up list before the screen is built
+        settings.put("recentFiles", DEMO_RECENT)
         ctx.show_start_screen()
-        return ctx.start_screen
+        screen = ctx.start_screen
+        screen.recent.clear()
+        for path in DEMO_RECENT:
+            item = QListWidgetItem(os.path.basename(path))
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setData(Qt.ItemDataRole.UserRole + 1, os.path.dirname(path))
+            ext = os.path.splitext(path)[1].lower()
+            if ext == ".pdf":
+                item.setIcon(icons.pdf_icon())
+            elif ext in (".xlsx", ".csv"):
+                item.setIcon(icons.grid_icon())
+            else:
+                item.setIcon(icons.doc_icon(letter="W"))
+            screen.recent.addItem(item)
+        screen.recent.setCurrentRow(-1)
+        return screen
 
     shot("start-dark.png", Qt.ColorScheme.Dark, start_screen, 940, 680)
     shot("start-light.png", Qt.ColorScheme.Light, start_screen, 940, 680)
