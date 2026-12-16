@@ -463,6 +463,74 @@ def test_rtf_formatting():
     check("no stray control words", "\\rtf" not in html, True)
 
 
+
+def test_code_blocks(app):
+    """Typing ``` makes a code block, and it survives a save and reload."""
+    print("\n[13] code blocks")
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent, QTextDocument
+    from papyra import docxio
+    from papyra.pageview import PageCanvas
+    from papyra.pdfexport import PageSetup
+
+    canvas = PageCanvas()
+    canvas.resize(1100, 800)
+    canvas.show()
+    app.processEvents()
+
+    def typed(text):
+        for ch in text:
+            canvas.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, 0,
+                                           Qt.KeyboardModifier.NoModifier, ch))
+
+    def pressed(key):
+        canvas.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, key,
+                                       Qt.KeyboardModifier.NoModifier, ""))
+
+    typed("Intro line.")
+    pressed(Qt.Key.Key_Return)
+    typed("```")
+    check("``` opens a code block", canvas.in_code_block(), True)
+    check("the backticks are consumed",
+          canvas.textCursor().block().text(), "")
+
+    typed("x = 1")
+    pressed(Qt.Key.Key_Return)
+    pressed(Qt.Key.Key_Tab)
+    typed("y = 2")
+    check("Tab indents inside the block",
+          canvas.textCursor().block().text(), "    y = 2")
+    check("still inside the block", canvas.in_code_block(), True)
+    check("the block is in a fixed-pitch font",
+          canvas.textCursor().charFormat().fontFixedPitch(), True)
+
+    pressed(Qt.Key.Key_Return)
+    typed("```")
+    check("``` closes the block", canvas.in_code_block(), False)
+    typed("Back to normal.")
+
+    folder = tempfile.mkdtemp(prefix="papyra_code_")
+    for ext in (".docx", ".rtf", ".odt"):
+        target = os.path.join(folder, "code" + ext)
+        docxio.save_document(canvas.document(), target, PageSetup())
+        html, _note = docxio.load_html(target)
+        mono = any(name in html for name in
+                   ("Consolas", "Cascadia", "Courier", "monospace"))
+        shaded = "f2f3f5" in html.lower()
+        check(f"code block keeps its font in {ext}", mono, True)
+        check(f"code block keeps its shading in {ext}", shaded, True)
+
+    # a run that was never given a background must not come back shaded
+    doc = QTextDocument()
+    doc.setHtml("<p>plain <span style='color:#cc0000'>red</span> text</p>")
+    target = os.path.join(folder, "plain.rtf")
+    docxio.save_document(doc, target, PageSetup())
+    html, _note = docxio.load_html(target)
+    check("unshaded runs stay unshaded", "background-color" in html, False)
+    check("text colour survives", "#cc0000" in html, True)
+    canvas.close()
+
+
 def test_fill_and_formats():
     print("\n[8] fill / reference shifting")
     from papyra.sheetwin import _shift_decimals, _shift_formula
@@ -489,6 +557,7 @@ def main():
     test_all_formats(app)
     test_legacy_doc()
     test_rtf_formatting()
+    test_code_blocks(app)
 
     print("\n" + "=" * 60)
     if FAILURES:

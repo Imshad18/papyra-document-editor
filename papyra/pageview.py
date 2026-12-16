@@ -37,10 +37,10 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, QUrl, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QImage, QPainter,
-                           QPalette, QPen, QTextBlockFormat, QTextCursor,
-                           QTextDocument, QTextFormat, QTextImageFormat,
-                           QTextOption)
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QImage, QPainter,
+                           QPalette, QPen, QTextBlockFormat, QTextCharFormat,
+                           QTextCursor, QTextDocument, QTextFormat,
+                           QTextImageFormat, QTextOption)
 from PySide6.QtWidgets import QApplication, QTextEdit, QWidget
 
 from .pdfexport import PageSetup
@@ -48,6 +48,10 @@ from .pdfexport import PageSetup
 BASE_DPI = 96.0           # logical pixels per inch at 100% zoom
 GAP_IN = 0.30             # gap drawn between two sheets, in inches
 MIN_ZOOM, MAX_ZOOM = 25, 500
+
+#: marks a paragraph as a code block, so Enter and Backspace know where
+#: they are. Qt user properties start at QTextFormat.UserProperty.
+CODE_BLOCK_PROPERTY = QTextFormat.Property.UserProperty + 1
 
 
 class PageCanvas(QTextEdit):
@@ -508,6 +512,128 @@ class PageCanvas(QTextEdit):
             QDesktopServices.openUrl(QUrl(anchor))
         super().mouseReleaseEvent(event)
         self._emit_page()
+
+
+    # ------------------------------------------------------------------
+    # autoformat
+    # ------------------------------------------------------------------
+    CODE_BACKGROUND_LIGHT = "#f2f3f5"
+    CODE_BACKGROUND_DARK = "#2b2d31"
+    CODE_FONTS = ["Consolas", "Cascadia Mono", "DejaVu Sans Mono",
+                  "Courier New", "monospace"]
+
+    def in_code_block(self) -> bool:
+        return bool(self.textCursor().blockFormat().property(CODE_BLOCK_PROPERTY))
+
+    def set_code_block(self, on: bool, cursor=None):
+        """Turn the cursor's paragraph into a code block, or back again."""
+        cursor = cursor or self.textCursor()
+        cursor.beginEditBlock()
+        block = QTextBlockFormat()
+        char = QTextCharFormat()
+        if on:
+            block.setProperty(CODE_BLOCK_PROPERTY, True)
+            block.setBackground(QColor(self.CODE_BACKGROUND_DARK if self._dark
+                                       else self.CODE_BACKGROUND_LIGHT))
+            block.setLeftMargin(14)
+            block.setRightMargin(14)
+            block.setTopMargin(6)
+            block.setBottomMargin(6)
+            block.setIndent(0)
+            block.setTextIndent(0)
+            char.setFontFamilies(self.CODE_FONTS)
+            char.setFontFixedPitch(True)
+            char.setFontPointSize(max(8.0, (self.document().defaultFont()
+                                            .pointSizeF() or 11) - 1))
+            char.setFontWeight(QFont.Weight.Normal)
+            char.setFontItalic(False)
+            # also shade the runs, so the block survives export to .docx,
+            # .rtf and .odt, which carry run shading rather than paragraph
+            char.setBackground(QColor(self.CODE_BACKGROUND_DARK if self._dark
+                                      else self.CODE_BACKGROUND_LIGHT))
+        else:
+            block.setProperty(CODE_BLOCK_PROPERTY, False)
+            block.setBackground(Qt.BrushStyle.NoBrush)
+            block.setLeftMargin(0)
+            block.setRightMargin(0)
+            block.setTopMargin(0)
+            block.setBottomMargin(6)
+            base = self.document().defaultFont()
+            char.setFontFamilies([base.family()])
+            char.setFontFixedPitch(False)
+            char.setFontPointSize(base.pointSizeF() or 11)
+            char.setBackground(Qt.BrushStyle.NoBrush)
+        cursor.mergeBlockFormat(block)
+        # the whole paragraph changes, and so does anything typed next
+        line = QTextCursor(cursor)
+        line.select(QTextCursor.SelectionType.BlockUnderCursor)
+        line.mergeCharFormat(char)
+        cursor.mergeCharFormat(char)
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
+        self.setCurrentCharFormat(char)
+
+    def _autoformat(self, event) -> bool:
+        """Markdown-style shortcuts while typing. True if the key was used."""
+        cursor = self.textCursor()
+        text = cursor.block().text()
+        in_code = self.in_code_block()
+
+        # ``` opens a code block, and closes one from inside
+        if event.text() == "`" and not cursor.hasSelection():
+            before = text[:cursor.positionInBlock()]
+            if before == "``":
+                cursor.beginEditBlock()
+                cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock,
+                                    QTextCursor.MoveMode.KeepAnchor)
+                cursor.removeSelectedText()
+                cursor.endEditBlock()
+                if in_code:
+                    self._leave_code_block(cursor)
+                else:
+                    self.set_code_block(True, cursor)
+                return True
+            return False
+
+        if not in_code:
+            return False
+
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                                    | Qt.KeyboardModifier.ShiftModifier):
+                self._leave_code_block(cursor)       # Ctrl/Shift+Enter: get out
+                return True
+            if not text.strip():
+                # a second Enter on an empty line ends the block, as in chat
+                # apps and editors people already know
+                self._leave_code_block(cursor)
+                return True
+            return False
+
+        if key == Qt.Key.Key_Tab:
+            cursor.insertText("    ")
+            return True
+
+        if (key == Qt.Key.Key_Backspace and not cursor.hasSelection()
+                and cursor.positionInBlock() == 0 and not text):
+            self.set_code_block(False, cursor)
+            return True
+        return False
+
+    def _leave_code_block(self, cursor):
+        """Finish a code block and carry on in ordinary text below it."""
+        cursor.beginEditBlock()
+        if cursor.block().text().strip():
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            cursor.insertBlock()
+        cursor.endEditBlock()
+        self.set_code_block(False, cursor)
+
+    def keyPressEvent(self, event):
+        if self._autoformat(event):
+            return
+        super().keyPressEvent(event)
 
 
 # ==========================================================================

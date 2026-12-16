@@ -247,11 +247,32 @@ def _run_to_html(run, document, media_dir) -> str:
             css.append(f"background-color:{_highlight_hex(str(f.highlight_color))}")
     except AttributeError:
         pass
+    shade = _run_shading(run)
+    if shade:
+        css.append(f"background-color:{shade}")
     if f.subscript:
         text = f"<sub>{text}</sub>"
     if f.superscript:
         text = f"<sup>{text}</sup>"
     return f'<span style="{";".join(css)}">{text}</span>' if css else text
+
+
+def _run_shading(run) -> str:
+    """The run's w:shd fill, which is how Word stores a shaded run.
+
+    python-docx exposes highlight_color but not shading, and shading is
+    what a code block or any coloured run actually uses.
+    """
+    rpr = run._element.find(f"{W_NS}rPr")
+    if rpr is None:
+        return ""
+    shd = rpr.find(f"{W_NS}shd")
+    if shd is None:
+        return ""
+    fill = shd.get(f"{W_NS}fill") or ""
+    if re.fullmatch(r"[0-9A-Fa-f]{6}", fill) and fill.lower() != "ffffff":
+        return f"#{fill}"
+    return ""
 
 
 _HIGHLIGHTS = {
@@ -503,9 +524,9 @@ def _add_run(para, text, cf, Pt, RGBColor):
         f.superscript = True
     elif va == 2:
         f.subscript = True
-    bg = cf.background().color()
-    if cf.background().style() != 0 and bg.isValid() and bg.name().lower() not in ("#ffffff",):
-        _shade_run(run, bg.name().lstrip("#").upper())
+    from .rtfio import _has_background
+    if _has_background(cf):
+        _shade_run(run, cf.background().color().name().lstrip("#").upper())
 
 
 def _family_of(cf) -> str:

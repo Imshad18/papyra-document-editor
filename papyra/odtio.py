@@ -351,6 +351,9 @@ def save_odt(qdoc, path: str, page=None):
         col = cf.foreground().color()
         if cf.foreground().style() != 0 and col.isValid():
             css.append(f'fo:color="{col.name()}"')
+        from .rtfio import _has_background
+        if _has_background(cf):
+            css.append(f'fo:background-color="{cf.background().color().name()}"')
         if not css:
             return ""
         style_name = f"T{len(text_styles) + 1}"
