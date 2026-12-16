@@ -1,4 +1,4 @@
-PySide6>=6.10
+PySide6>=6.10           # includes QtPdf/QtPdfWidgets (PySide6-Addons) for the PDF reader
 python-docx>=1.1.2
 openpyxl>=3.1.5
 xlrd>=2.0.1

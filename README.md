@@ -1,13 +1,19 @@
 # Papyra
 
-A free, open-source document and spreadsheet editor for Windows. Opens,
-edits and converts `.docx` and `.xlsx` files, and exports anything to PDF —
-no other office suite required.
+A free, open-source document, spreadsheet and PDF app for Windows, by Shadab.
+Opens, edits and converts `.docx` and `.xlsx` files, reads `.pdf` files, and
+exports anything to PDF — no other office suite required.
 
-* **Papyra Writer** — `.docx` `.doc` `.docm` `.rtf` `.odt` `.txt` `.html`
+* **Papyra Writer** — a true Word-style page layout: real sheets of paper on
+  a grey desk, correct paper size and margins, a ruler with draggable indent
+  markers, live `Page 3 of 12`, and page breaks that really break pages.
+  Reads and writes `.docx` `.docm` `.dotx` `.doc` `.rtf` `.odt` `.txt` `.md`
+  `.html`, and exports to PDF.
 * **Papyra Sheets** — `.xlsx` `.xlsm` `.xls` `.csv` `.tsv`
-* **PDF export and printing** from both, with page setup, headers/footers and
-  print preview.
+* **Papyra PDF Reader** — `.pdf`, with thumbnails, outline, full-text search,
+  text extraction and printing
+* **PDF export and printing** from Writer and Sheets, with page setup,
+  headers/footers and print preview.
 
 After installing, Papyra appears in the Windows **Open with** menu for all of
 those file types.
@@ -109,9 +115,21 @@ python run_papyra.py report.docx     :: open a file
 Smart App Control (Windows 11) is stricter than SmartScreen: it only runs
 executables signed by a publisher Windows already knows and trusts. A
 self-signed certificate cannot satisfy it, and there is no "run anyway"
-button. Two ways forward:
+button. Three ways forward:
 
-1. **Install the source build** (recommended — leaves Smart App Control on):
+0. **Just run `Papyra.bat`** (quickest — nothing to install or change).
+   It starts the app from source with the Python already on the machine,
+   through `pythonw.exe`, which Windows trusts. Drop a file on it, or pass
+   one on the command line, to open it:
+
+   ```bat
+   Papyra.bat
+   Papyra.bat "C:\Users\You\Documents\report.docx"
+   ```
+
+   If the Python packages are missing, run `install-deps.bat` once first.
+1. **Install the source build** (full install, with shortcuts and
+   "Open with" — leaves Smart App Control on):
 
    ```bat
    install-source.bat
@@ -192,12 +210,27 @@ time — pick Papyra and tick *Always use this app* if you want it to stick.
 | Styles | Normal, Title, Heading 1–4, Quote, Code |
 | Insert | Tables, pictures (file, drag-and-drop or paste), hyperlinks, page breaks, horizontal rules, date, time, symbols |
 | Tables | Insert/delete rows and columns, merge and split cells, header-row shading |
-| View | Zoom (Ctrl+wheel, slider), page-width layout, dark mode, read-only mode, full screen |
+| View | Page layout or web layout, ruler, margin guides, Go to Page, zoom 25–500% (Ctrl+wheel, slider, fit width, fit whole page), dark mode, read-only mode, full screen |
 | Status bar | Live word and character count, cursor line/column, selection size, table cell |
 | Tools | Word count (pages, words, characters, paragraphs, lines) |
 
 Page setup covers paper size, orientation, margins, and header/footer text with
-`{page}`, `{pages}`, `{title}` and `{date}` placeholders.
+`{page}`, `{pages}`, `{title}` and `{date}` placeholders. Changes apply to the
+page view straight away, so the sheet on screen is the sheet that prints.
+
+### Page layout
+
+Writer lays text out on real pages rather than in one endless column. Each
+sheet is drawn at its true size with its own margins, with a gap and a soft
+shadow between sheets, and the text stops at the bottom margin and continues
+on the next page — the same place the printer and the PDF will break it.
+
+The ruler above the page shows the margins and the current paragraph's
+first-line, left and right indents; drag those markers to change them, in
+eighth-of-an-inch steps. `View → Show Ruler` and `View → Show Margin Guides`
+turn the ruler and the dashed margin outline off if you prefer a bare page,
+and `View → Page Width Layout` switches between paged and continuous
+(web) layout.
 
 ## Papyra Sheets
 
@@ -216,25 +249,61 @@ Page setup covers paper size, orientation, margins, and header/footer text with
 
 Undo and redo cover cell edits, formatting and structural changes alike.
 
+## Papyra PDF Reader
+
+Double-click any `.pdf`, or use **File → Open PDF…**, and it opens in Papyra's
+own reader — nothing else needs to be installed.
+
+| Area | What's there |
+| --- | --- |
+| Navigation | Page box and next/previous, go-to-page (`Ctrl+G`), first/last page, back/forward through jumps |
+| Sidebar | Page thumbnails, the document's outline/bookmarks, and search results (`F9` to show or hide) |
+| Search | Full-text search across the whole document with highlighted hits and `F3`/`Shift+F3` to step through them |
+| Zoom | Fit width (`Ctrl+1`), fit page (`Ctrl+2`), actual size (`Ctrl+0`), Ctrl+wheel, or a typed percentage |
+| Layout | Continuous scrolling or single-page, dark chrome, full screen |
+| Text | Copy the text of the current page, save the whole document as `.txt`, or send it straight into Writer for editing |
+| Output | Print with a page range, print preview, save a copy, save any page as a PNG or JPEG |
+| Info | **File → Document Properties** — title, author, producer, dates, page size and file size |
+
+Password-protected files prompt for the password on open. Scanned PDFs display
+normally, but have no text layer to copy or extract — that would need OCR.
+
+The reader uses the Qt PDF engine, which comes with PySide6. If you installed
+`PySide6-Essentials` on its own, run `pip install PySide6-Addons` to enable it;
+Papyra will say so rather than fail.
+
 ---
 
-## Legacy `.doc` and `.xls`
+## File formats
 
-The modern formats (`.docx`, `.xlsx`) are read and written natively.
+Papyra reads and writes every document format itself. Word, LibreOffice and
+any other office suite are **optional** — nothing needs to be installed for
+these to work:
 
-The old binary formats are handled like this:
+| Format | Read | Write | How |
+| --- | --- | --- | --- |
+| `.docx` `.docm` `.dotx` | yes | yes | native (Office Open XML) |
+| `.rtf` | yes | yes | native Rich Text parser and writer |
+| `.odt` `.ott` | yes | yes | native OpenDocument reader and writer |
+| `.doc` `.dot` | yes | yes | native Word 97–2003 reader (OLE2 compound file and piece table); written as Rich Text, which Word, WordPad and LibreOffice all open |
+| `.txt` `.md` `.log` | yes | yes | native, with encoding detection |
+| `.html` `.htm` | yes | yes | native |
+| `.pdf` | read-only | export | Qt's PDF engine |
+| `.xlsx` `.xlsm` `.xls` `.csv` `.tsv` | yes | yes | native (`.xls` read-only) |
 
-* **`.xls`** — read natively.
-* **`.doc`** — converted through LibreOffice, or through any installed
-  office suite that exposes COM automation. If no converter is present,
-  Papyra opens the file in **recovery mode** and shows the plain text it can
-  salvage, so nothing is lost.
-* **Saving** to `.doc` or `.xls` also needs one of those converters. Without
-  one, save as `.docx` / `.xlsx` instead.
+A few details worth knowing:
 
-Installing [LibreOffice](https://www.libreoffice.org/) (free) is the simplest
-way to get full legacy support. **Tools → About** shows which converter, if
-any, Papyra found.
+* A `.docx` whose internal structure is damaged is not rejected. Papyra reads
+  the text straight out of the archive instead and tells you in the status
+  bar that it did, so you can save a clean copy.
+* A file whose extension lies about its contents — a `.doc` that is really
+  Rich Text, a `.docx` that is really a Word 97 file — is detected by its
+  contents and opened anyway.
+* `.doc` is a binary format whose character styling lives in separate run
+  tables; Papyra recovers the text, paragraphs and structure. Save as
+  `.docx` to keep full formatting on your edits.
+* Saving `.xls` still needs LibreOffice or an installed office suite.
+  **Tools → About** shows which converter, if any, Papyra found.
 
 ---
 
@@ -245,7 +314,9 @@ any, Papyra found.
 `Ctrl+F`/`Ctrl+H` find/replace · `Ctrl+B`/`I`/`U` bold/italic/underline ·
 `Ctrl+L`/`E`/`R`/`J` alignment · `F2` edit cell · `Alt+=` AutoSum ·
 `Ctrl+D`/`Ctrl+R` fill down/right · `Ctrl+1` number format · `Ctrl+;` date ·
-`Ctrl+G` go to cell · `F11` full screen · `Ctrl+0` reset zoom.
+`Ctrl+G` go to cell (or go to page in the PDF reader) · `F11` full screen ·
+`Ctrl+0` reset zoom · `Ctrl+1`/`Ctrl+2` fit width/page and
+`Ctrl+PgUp`/`Ctrl+PgDn` page back/forward in the PDF reader.
 
 The full list is in **Help → Keyboard Shortcuts**.
 
@@ -258,6 +329,7 @@ papyra/
   app.py         application shell, window registry, start screen
   wordwin.py     Writer window
   sheetwin.py    Sheets window
+  pdfwin.py      PDF reader window
   workbook.py    sheet/cell data model
   formula.py     tokenizer, parser, evaluator, function library
   numfmt.py      number-format code rendering

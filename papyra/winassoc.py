@@ -19,13 +19,18 @@ APP_NAME = "Papyra"
 APP_DISPLAY = "Papyra Editor"
 EXE_NAME = "Papyra.exe"
 
+# (extension, ProgID, label, kind)  kind: 0 = document, 1 = sheet, 2 = pdf
 SUPPORTED = [
+    (".pdf", "Papyra.pdf", "PDF Document", 2),
     (".docx", "Papyra.docx", "Papyra Document", 0),
     (".doc", "Papyra.doc", "Papyra Document (Legacy)", 0),
     (".docm", "Papyra.docm", "Papyra Macro-Enabled Document", 0),
     (".rtf", "Papyra.rtf", "Rich Text Document", 0),
     (".odt", "Papyra.odt", "OpenDocument Text", 0),
+    (".dotx", "Papyra.dotx", "Papyra Document Template", 0),
+    (".dot", "Papyra.dot", "Word 97-2003 Template", 0),
     (".txt", "Papyra.txt", "Text Document", 0),
+    (".md", "Papyra.md", "Markdown Document", 0),
     (".xlsx", "Papyra.xlsx", "Papyra Workbook", 1),
     (".xls", "Papyra.xls", "Papyra Workbook (Legacy)", 1),
     (".xlsm", "Papyra.xlsm", "Papyra Macro-Enabled Workbook", 1),
@@ -107,7 +112,7 @@ def register(all_users: bool = False) -> str:
     cap = rf"Software\{APP_NAME}\Capabilities"
     setval(cap, "ApplicationName", APP_DISPLAY)
     setval(cap, "ApplicationDescription",
-           "Open, edit and convert documents and spreadsheets.")
+           "Open, read, edit and convert documents, spreadsheets and PDFs.")
     setval(cap, "ApplicationIcon", icon)
     with winreg.CreateKeyEx(root, rf"{cap}\FileAssociations", 0, winreg.KEY_WRITE) as k:
         for ext, progid, _, _ in SUPPORTED:

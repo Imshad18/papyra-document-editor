@@ -17,15 +17,18 @@ from . import docxio, icons, settings, winassoc, xlsxio
 APP_VERSION = "1.0.0"
 
 SHEET_EXTS = {".xlsx", ".xlsm", ".xls", ".xltx", ".xlt", ".csv", ".tsv"}
-DOC_EXTS = {".docx", ".docm", ".doc", ".dot", ".dotx", ".rtf", ".odt",
-            ".txt", ".md", ".log", ".htm", ".html"}
+DOC_EXTS = set(docxio.ALL_DOC_EXT) - SHEET_EXTS
+PDF_EXTS = {".pdf"}
 
 OPEN_FILTER = (
-    "All Supported Files (*.docx *.doc *.docm *.rtf *.odt *.txt *.html *.htm "
-    "*.xlsx *.xlsm *.xls *.csv *.tsv);;"
-    "Documents (*.docx *.doc *.docm *.rtf *.odt);;"
+    "All Supported Files (*.pdf *.docx *.docm *.dotx *.doc *.dot *.rtf *.odt "
+    "*.ott *.txt *.md *.log *.html *.htm *.xlsx *.xlsm *.xls *.csv *.tsv);;"
+    "PDF Documents (*.pdf);;"
+    "Documents (*.docx *.docm *.dotx *.doc *.dot *.rtf *.odt *.ott);;"
     "Spreadsheets (*.xlsx *.xlsm *.xls);;"
-    "Text and CSV (*.txt *.csv *.tsv);;All Files (*)"
+    "Text and CSV (*.txt *.md *.log *.csv *.tsv);;"
+    "Web Pages (*.html *.htm);;"
+    "All Files (*)"
 )
 
 
@@ -68,6 +71,27 @@ class AppContext:
         from .sheetwin import SheetWindow
         return self.register(SheetWindow(self))
 
+    def open_pdf_dialog(self, parent=None, prefer=None):
+        """Open-file dialog filtered to PDFs."""
+        from . import pdfwin
+        if not self._require_pdf_backend(parent):
+            return None
+        path, _ = QFileDialog.getOpenFileName(
+            parent, "Open PDF", settings.get("lastDir", os.path.expanduser("~")),
+            pdfwin.PDF_FILTER)
+        if not path:
+            return None
+        settings.put("lastDir", os.path.dirname(path))
+        return self.open_path(path, prefer=prefer)
+
+    def _require_pdf_backend(self, parent=None) -> bool:
+        from . import pdfwin
+        if pdfwin.PDF_AVAILABLE:
+            return True
+        QMessageBox.warning(parent, "PDF reader unavailable",
+                            pdfwin.MISSING_BACKEND_MESSAGE)
+        return False
+
     def open_path(self, path: str, prefer=None):
         path = os.path.abspath(path)
         if not os.path.exists(path):
@@ -90,6 +114,16 @@ class AppContext:
                 prefer.load(path)
                 return prefer
             return self.register(SheetWindow(self, path))
+        if ext in PDF_EXTS:
+            from . import pdfwin
+            if not self._require_pdf_backend():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+                return None
+            win = pdfwin.PdfWindow(self)
+            if not win.load(path):
+                win.deleteLater()
+                return None
+            return self.register(win)
         if ext in DOC_EXTS:
             from .wordwin import WordWindow
             if isinstance(prefer, WordWindow) and not prefer.path \
@@ -101,8 +135,9 @@ class AppContext:
         QMessageBox.warning(
             None, "Unsupported file",
             f"Papyra does not know how to open “{os.path.basename(path)}”.\n\n"
-            "Supported: .docx .doc .rtf .odt .txt .html and "
-            ".xlsx .xls .xlsm .csv .tsv")
+            "Documents: .docx .docm .dotx .doc .dot .rtf .odt .txt .md .html\n"
+            "Spreadsheets: .xlsx .xlsm .xls .csv .tsv\n"
+            "Also: .pdf")
         return None
 
     def open_dialog(self, parent=None):
@@ -133,11 +168,15 @@ class AppContext:
             None, "About Papyra",
             f"<h2>Papyra {APP_VERSION}</h2>"
             "<p>A document and spreadsheet editor for Windows.</p>"
-            "<p><b>Writer</b> — .docx, .doc, .rtf, .odt, .txt, .html<br>"
+            "<p><b>Writer</b> — .docx, .doc, .rtf, .odt, .txt, .md, .html, "
+            "with a true page layout, ruler and live page count<br>"
             "<b>Sheets</b> — .xlsx, .xlsm, .xls, .csv, .tsv<br>"
-            "Both export to PDF and print directly.</p>"
+            "<b>PDF Reader</b> — .pdf, with search, outline and thumbnails<br>"
+            "Writer and Sheets export to PDF and print directly.</p>"
             f"<p>{conv_line}</p>"
-            "<p>Built by <b>Mohammad Shadab</b></p>"
+            "<p>Word, OpenDocument, Rich Text and Word 97-2003 files are read "
+            "and written by Papyra itself — no other office suite needed.</p>"
+            "<p>Built by <b>Shadab</b></p>"
             "<p style='color:#666'>Free and open source under the MIT Licence.<br>"
             "Built with Python and Qt (PySide6, used under the LGPL).</p>")
 
@@ -168,21 +207,26 @@ class StartScreen(QWidget):
 
         title = QLabel("Papyra")
         title.setFont(QFont("Segoe UI", 26, QFont.Weight.DemiBold))
-        subtitle = QLabel("Open, edit and convert documents and spreadsheets.")
+        subtitle = QLabel("Open, read, edit and convert documents, "
+                          "spreadsheets and PDFs — by Shadab")
         subtitle.setStyleSheet("color:#666")
 
-        btn_doc = self._big_button("New Document", "Rich text editor (.docx)",
+        btn_doc = self._big_button("New Document", "Word-style page layout (.docx)",
                                    icons.doc_icon(size=40, letter="P"),
                                    self.ctx.new_document)
         btn_sheet = self._big_button("New Workbook", "Spreadsheet with formulas (.xlsx)",
                                      icons.grid_icon(size=40), self.ctx.new_workbook)
+        btn_pdf = self._big_button("Open PDF…", "Read, search and print (.pdf)",
+                                   icons.pdf_icon(size=40),
+                                   lambda: self.ctx.open_pdf_dialog(self))
         btn_open = self._big_button("Open File…", "Any supported document",
-                                    icons.glyph("📂", size=40, family="Segoe UI Emoji"),
+                                    icons.tool_icon("open", size=40),
                                     lambda: self.ctx.open_dialog(self))
 
         row = QHBoxLayout()
         row.addWidget(btn_doc)
         row.addWidget(btn_sheet)
+        row.addWidget(btn_pdf)
         row.addWidget(btn_open)
 
         self.recent = QListWidget()
@@ -234,8 +278,11 @@ class StartScreen(QWidget):
             item = QListWidgetItem(f"{os.path.basename(f)}      {os.path.dirname(f)}")
             item.setData(Qt.ItemDataRole.UserRole, f)
             ext = os.path.splitext(f)[1].lower()
-            item.setIcon(icons.grid_icon() if ext in SHEET_EXTS
-                         else icons.doc_icon(letter="W"))
+            if ext in PDF_EXTS:
+                item.setIcon(icons.pdf_icon())
+            else:
+                item.setIcon(icons.grid_icon() if ext in SHEET_EXTS
+                             else icons.doc_icon(letter="W"))
             self.recent.addItem(item)
 
     def _open_recent(self, item):
@@ -267,7 +314,9 @@ class AssociationDialog(QDialog):
         self.list = QListWidget()
         for ext, progid, label, kind in winassoc.SUPPORTED:
             item = QListWidgetItem(f"{ext}    {label}")
-            item.setIcon(icons.grid_icon() if kind else icons.doc_icon(letter="W"))
+            item.setIcon(icons.pdf_icon() if kind == 2 else
+                         icons.grid_icon() if kind == 1 else
+                         icons.doc_icon(letter="W"))
             self.list.addItem(item)
 
         self.status = QLabel()
