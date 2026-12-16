@@ -3,12 +3,75 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QPainter, QPainterPath,
-                           QPen, QPixmap, QPolygonF)
+                           QPalette, QPen, QPixmap, QPolygonF)
 
-ACCENT = "#4c5fd7"       # Papyra Writer indigo
-ACCENT_X = "#1a936f"     # Papyra Sheets teal
-INK = "#3c3c3c"
+ACCENT = "#5b6ee1"       # Papyra Writer indigo
+ACCENT_X = "#1fa97f"     # Papyra Sheets teal
+INK = "#3c3c3c"          # line art colour; follows the desktop theme
+_dark_chrome = False
 _cache: dict[tuple, QIcon] = {}
+
+
+def set_theme(dark: bool) -> None:
+    """Match the line-art icons to the window theme.
+
+    Dark grey strokes vanish on a dark toolbar, so the ink colour has to
+    follow whatever Windows is doing. Call this once, before any window is
+    built; every icon is drawn and cached with the colour in force.
+    """
+    global INK, ACCENT, ACCENT_X, _dark_chrome
+    dark = bool(dark)
+    if dark == _dark_chrome and _cache:
+        return
+    _dark_chrome = dark
+    if dark:
+        INK = "#e4e6eb"
+        ACCENT = "#7d8cf0"
+        ACCENT_X = "#3fcf9b"
+    else:
+        INK = "#3c3c3c"
+        ACCENT = "#4c5fd7"
+        ACCENT_X = "#1a936f"
+    _cache.clear()
+
+
+def theme_from_palette(palette) -> bool:
+    """True when the desktop is using a dark window theme."""
+    try:
+        return palette.color(QPalette.ColorRole.Window).lightness() < 128
+    except Exception:
+        return False
+
+
+def is_dark_chrome() -> bool:
+    """Work out, right now, whether the window chrome is dark.
+
+    Qt settles the application palette some time after the QApplication is
+    built, so asking too early gives the light default and the icons come
+    out invisible on a dark toolbar. Ask the style hints first, which know
+    straight away, and fall back to the palette.
+    """
+    from PySide6.QtGui import QGuiApplication
+    app = QGuiApplication.instance()
+    if app is None:
+        return _dark_chrome
+    try:
+        from PySide6.QtCore import Qt as _Qt
+        scheme = app.styleHints().colorScheme()
+        if scheme == _Qt.ColorScheme.Dark:
+            return True
+        if scheme == _Qt.ColorScheme.Light:
+            return False
+    except Exception:
+        pass
+    return theme_from_palette(app.palette())
+
+
+def sync_theme() -> bool:
+    """Match the icons to the chrome as it is at this moment."""
+    dark = is_dark_chrome()
+    set_theme(dark)
+    return dark
 
 
 def _pixmap(size=20):
@@ -25,7 +88,8 @@ def _painter(pm):
 
 
 def glyph(char: str, bold=False, italic=False, underline=False, strike=False,
-          color=INK, size=20, family="Georgia") -> QIcon:
+          color=None, size=20, family="Georgia") -> QIcon:
+    color = color or INK
     key = ("g", char, bold, italic, underline, strike, color, size, family)
     if key in _cache:
         return _cache[key]
@@ -45,7 +109,8 @@ def glyph(char: str, bold=False, italic=False, underline=False, strike=False,
     return icon
 
 
-def lines_icon(align="left", size=20, color=INK, bullets=None) -> QIcon:
+def lines_icon(align="left", size=20, color=None, bullets=None) -> QIcon:
+    color = color or INK
     key = ("l", align, size, color, bullets)
     if key in _cache:
         return _cache[key]
@@ -87,7 +152,8 @@ def lines_icon(align="left", size=20, color=INK, bullets=None) -> QIcon:
     return icon
 
 
-def doc_icon(color=ACCENT, size=20, letter="W") -> QIcon:
+def doc_icon(color=None, size=20, letter="W") -> QIcon:
+    color = color or ACCENT
     key = ("d", color, size, letter)
     if key in _cache:
         return _cache[key]
@@ -117,7 +183,8 @@ def doc_icon(color=ACCENT, size=20, letter="W") -> QIcon:
     return icon
 
 
-def grid_icon(size=20, color=ACCENT_X, cells=(3, 3)) -> QIcon:
+def grid_icon(size=20, color=None, cells=(3, 3)) -> QIcon:
+    color = color or ACCENT_X
     key = ("gr", size, color, cells)
     if key in _cache:
         return _cache[key]
@@ -139,7 +206,8 @@ def grid_icon(size=20, color=ACCENT_X, cells=(3, 3)) -> QIcon:
     return icon
 
 
-def arrow_icon(direction="left", size=20, color=INK, circular=True) -> QIcon:
+def arrow_icon(direction="left", size=20, color=None, circular=True) -> QIcon:
+    color = color or INK
     key = ("a", direction, size, color, circular)
     if key in _cache:
         return _cache[key]
@@ -215,39 +283,114 @@ def pdf_icon(size=20) -> QIcon:
 
 
 def app_icon(size=64) -> QIcon:
-    """Composite app icon: a blue document with a green sheet corner."""
+    """The application icon: a written-on sheet of paper with a pen.
+
+    Drawn at every size Windows asks for, and kept deliberately simple so
+    it still reads as "an editor" at 16 pixels in the taskbar.
+    """
     icon = QIcon()
-    for s in (16, 24, 32, 48, 64, 128, 256):
-        pm = _pixmap(s)
-        p = _painter(pm)
-        m = s * 0.10
-        p.setBrush(QBrush(QColor(ACCENT)))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(QRectF(m, m, s - m * 2, s - m * 2), s * 0.12, s * 0.12)
-        p.setBrush(QBrush(QColor(ACCENT_X)))
-        path = QPainterPath()
-        path.moveTo(s - m, s * 0.42)
-        path.lineTo(s - m, s - m)
-        path.lineTo(s * 0.42, s - m)
-        path.closeSubpath()
-        p.drawPath(path)
-        f = QFont("Segoe UI", max(6, int(s * 0.34)))
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor("#ffffff"))
-        p.drawText(QRectF(0, -s * 0.06, s, s), Qt.AlignmentFlag.AlignCenter, "O")
-        p.end()
-        icon.addPixmap(pm)
+    for s in (16, 20, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(_app_pixmap(s))
     return icon
+
+
+def _app_pixmap(s: int) -> QPixmap:
+    from PySide6.QtGui import QLinearGradient
+
+    pm = _pixmap(s)
+    p = _painter(pm)
+    tiny = s < 24
+
+    # rounded tile behind the page
+    tile = QRectF(s * 0.045, s * 0.045, s * 0.91, s * 0.91)
+    grad = QLinearGradient(tile.topLeft(), tile.bottomRight())
+    grad.setColorAt(0.0, QColor("#5b6ee1"))
+    grad.setColorAt(1.0, QColor("#3b47ad"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(grad))
+    p.drawRoundedRect(tile, s * 0.22, s * 0.22)
+
+    # the sheet of paper, with a folded top-right corner
+    pw, ph = s * 0.50, s * 0.62
+    px, py = s * 0.20, s * 0.17
+    fold = s * 0.16
+    page = QPainterPath()
+    page.moveTo(px, py)
+    page.lineTo(px + pw - fold, py)
+    page.lineTo(px + pw, py + fold)
+    page.lineTo(px + pw, py + ph)
+    page.lineTo(px, py + ph)
+    page.closeSubpath()
+    p.setBrush(QBrush(QColor("#ffffff")))
+    p.drawPath(page)
+
+    corner = QPainterPath()
+    corner.moveTo(px + pw - fold, py)
+    corner.lineTo(px + pw, py + fold)
+    corner.lineTo(px + pw - fold, py + fold)
+    corner.closeSubpath()
+    p.setBrush(QBrush(QColor("#c9d0f2")))
+    p.drawPath(corner)
+
+    # ruled lines of writing
+    if not tiny:
+        p.setPen(QPen(QColor("#8e97b8"), max(1.0, s * 0.035),
+                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        lx = px + pw * 0.16
+        for i, frac in enumerate((0.72, 0.72, 0.52)):
+            y = py + ph * (0.40 + i * 0.19)
+            p.drawLine(QPointF(lx, y), QPointF(lx + pw * frac * 0.86, y))
+    else:
+        p.setPen(QPen(QColor("#8e97b8"), 1.0))
+        for i in range(2):
+            y = py + ph * (0.46 + i * 0.26)
+            p.drawLine(QPointF(px + pw * 0.18, y), QPointF(px + pw * 0.78, y))
+
+    # the pen, lying across the lower-right corner
+    body = QPainterPath()
+    tipx, tipy = s * 0.47, s * 0.86
+    topx, topy = s * 0.86, s * 0.40
+    width = s * 0.115
+    import math
+    angle = math.atan2(topy - tipy, topx - tipx)
+    nx, ny = -math.sin(angle) * width / 2, math.cos(angle) * width / 2
+    shoulder = 0.80
+    sx = tipx + (topx - tipx) * (1 - shoulder) * 0.22
+    sy = tipy + (topy - tipy) * (1 - shoulder) * 0.22
+    body.moveTo(tipx, tipy)
+    body.lineTo(sx + nx, sy + ny)
+    body.lineTo(topx + nx, topy + ny)
+    body.lineTo(topx - nx, topy - ny)
+    body.lineTo(sx - nx, sy - ny)
+    body.closeSubpath()
+
+    pen_grad = QLinearGradient(QPointF(tipx, tipy), QPointF(topx, topy))
+    pen_grad.setColorAt(0.0, QColor("#f0b429"))
+    pen_grad.setColorAt(1.0, QColor("#f7d070"))
+    p.setBrush(QBrush(pen_grad))
+    p.setPen(QPen(QColor("#9a6b00"), max(0.6, s * 0.012)))
+    p.drawPath(body)
+
+    # the nib
+    nib = QPainterPath()
+    nib.moveTo(tipx, tipy)
+    nib.lineTo(sx + nx * 0.9, sy + ny * 0.9)
+    nib.lineTo(sx - nx * 0.9, sy - ny * 0.9)
+    nib.closeSubpath()
+    p.setBrush(QBrush(QColor("#2f3545")))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawPath(nib)
+
+    p.end()
+    return pm
 
 
 def save_ico(path: str):
     """Write the app icon to a multi-resolution .ico (used by the installer)."""
-    from PySide6.QtGui import QImage
     icon = app_icon()
     images = []
-    for s in (16, 24, 32, 48, 64, 128, 256):
-        images.append(icon.pixmap(s, s).toImage())
+    for s in (16, 20, 24, 32, 48, 64, 128, 256):
+        images.append(_app_pixmap(s).toImage())
     _write_ico(path, images)
 
 
@@ -276,3 +419,134 @@ def _write_ico(path: str, images):
         offset += len(blob)
     with open(path, "wb") as fh:
         fh.write(header + entries + data)
+
+
+# ==========================================================================
+# toolbar line art
+# ==========================================================================
+def _stroke(p: QPainter, size: int, width=1.7, color=None):
+    pen = QPen(QColor(color or INK), size * width / 20.0,
+               Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+               Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    return pen
+
+
+def tool_icon(kind: str, size=20, color=None) -> QIcon:
+    """One consistent set of drawn toolbar icons.
+
+    Emoji glyphs made the toolbar look like a mock-up and rendered
+    differently on every machine, so every icon here is painted.
+    """
+    color = color or INK
+    key = ("t", kind, size, color)
+    if key in _cache:
+        return _cache[key]
+    pm = _pixmap(size)
+    p = _painter(pm)
+    s = size
+    u = s / 20.0                       # one unit at the design size of 20
+
+    if kind == "open":                 # folder, lid lifted
+        _stroke(p, s)
+        path = QPainterPath()
+        path.moveTo(2.5 * u, 15.5 * u)
+        path.lineTo(2.5 * u, 5 * u)
+        path.lineTo(8 * u, 5 * u)
+        path.lineTo(9.6 * u, 7 * u)
+        path.lineTo(15.5 * u, 7 * u)
+        p.drawPath(path)
+        lid = QPainterPath()
+        lid.moveTo(2.5 * u, 15.5 * u)
+        lid.lineTo(5.6 * u, 9.3 * u)
+        lid.lineTo(18 * u, 9.3 * u)
+        lid.lineTo(15 * u, 15.5 * u)
+        lid.closeSubpath()
+        p.drawPath(lid)
+
+    elif kind == "save":               # floppy
+        _stroke(p, s)
+        p.drawRoundedRect(QRectF(3 * u, 3.4 * u, 14 * u, 13.2 * u), 1.6 * u, 1.6 * u)
+        p.drawRect(QRectF(6.6 * u, 3.4 * u, 6.8 * u, 4.6 * u))
+        p.drawRect(QRectF(5.8 * u, 10.6 * u, 8.4 * u, 6 * u))
+
+    elif kind == "print":
+        _stroke(p, s)
+        p.drawRect(QRectF(6 * u, 2.8 * u, 8 * u, 3.6 * u))
+        p.drawRoundedRect(QRectF(3 * u, 6.4 * u, 14 * u, 7 * u), 1.4 * u, 1.4 * u)
+        p.drawRect(QRectF(6 * u, 11.4 * u, 8 * u, 5.8 * u))
+        p.drawPoint(QPointF(14.2 * u, 8.6 * u))
+
+    elif kind == "cut":                # scissors
+        _stroke(p, s)
+        p.drawLine(QPointF(5.2 * u, 3 * u), QPointF(13.6 * u, 13.4 * u))
+        p.drawLine(QPointF(14.8 * u, 3 * u), QPointF(6.4 * u, 13.4 * u))
+        p.drawEllipse(QPointF(5.2 * u, 15.6 * u), 2.1 * u, 2.1 * u)
+        p.drawEllipse(QPointF(14.8 * u, 15.6 * u), 2.1 * u, 2.1 * u)
+
+    elif kind == "copy":
+        _stroke(p, s)
+        p.drawRoundedRect(QRectF(3 * u, 3 * u, 10 * u, 12 * u), 1.4 * u, 1.4 * u)
+        p.drawRoundedRect(QRectF(7 * u, 6 * u, 10 * u, 12 * u), 1.4 * u, 1.4 * u)
+
+    elif kind == "paste":              # clipboard
+        _stroke(p, s)
+        p.drawRoundedRect(QRectF(4 * u, 4 * u, 12 * u, 13.4 * u), 1.6 * u, 1.6 * u)
+        p.drawRoundedRect(QRectF(7.4 * u, 2.2 * u, 5.2 * u, 3.4 * u), 0.8 * u, 0.8 * u)
+        for i in range(3):
+            y = (8.6 + i * 2.6) * u
+            p.drawLine(QPointF(6.6 * u, y), QPointF(13.4 * u, y))
+
+    elif kind == "find":               # magnifier
+        _stroke(p, s)
+        p.drawEllipse(QPointF(8.6 * u, 8.6 * u), 5.1 * u, 5.1 * u)
+        p.drawLine(QPointF(12.6 * u, 12.6 * u), QPointF(17 * u, 17 * u))
+
+    elif kind == "image":              # picture
+        _stroke(p, s)
+        p.drawRoundedRect(QRectF(2.6 * u, 4 * u, 14.8 * u, 12 * u), 1.4 * u, 1.4 * u)
+        p.drawEllipse(QPointF(7 * u, 8.2 * u), 1.4 * u, 1.4 * u)
+        hill = QPainterPath()
+        hill.moveTo(3.4 * u, 15.2 * u)
+        hill.lineTo(8.2 * u, 10.2 * u)
+        hill.lineTo(11.6 * u, 13.4 * u)
+        hill.lineTo(13.8 * u, 11.4 * u)
+        hill.lineTo(16.6 * u, 15.2 * u)
+        p.drawPath(hill)
+
+    elif kind == "link":               # two chain links at 45 degrees
+        p.save()
+        p.translate(s / 2.0, s / 2.0)
+        p.rotate(-45)
+        _stroke(p, s)
+        # two capsules that overlap in the middle, like a chain
+        p.drawRoundedRect(QRectF(-7.4 * u, -2.9 * u, 9.2 * u, 5.8 * u),
+                          2.9 * u, 2.9 * u)
+        p.drawRoundedRect(QRectF(-1.8 * u, -2.9 * u, 9.2 * u, 5.8 * u),
+                          2.9 * u, 2.9 * u)
+        p.restore()
+
+    elif kind == "symbol":             # omega
+        f = QFont("Segoe UI", int(s * 0.62))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(color))
+        p.drawText(QRectF(0, 0, s, s), Qt.AlignmentFlag.AlignCenter, "Ω")
+
+    elif kind == "break":              # page break
+        _stroke(p, s, width=1.5)
+        p.drawLine(QPointF(4 * u, 4 * u), QPointF(16 * u, 4 * u))
+        p.drawLine(QPointF(4 * u, 7 * u), QPointF(13 * u, 7 * u))
+        p.drawLine(QPointF(4 * u, 16 * u), QPointF(16 * u, 16 * u))
+        p.drawLine(QPointF(4 * u, 13 * u), QPointF(13 * u, 13 * u))
+        pen = _stroke(p, s, width=1.5)
+        pen.setStyle(Qt.PenStyle.CustomDashLine)
+        pen.setDashPattern([2.2, 1.8])
+        p.setPen(pen)
+        p.drawLine(QPointF(2.2 * u, 10 * u), QPointF(17.8 * u, 10 * u))
+
+    p.end()
+    icon = QIcon(pm)
+    _cache[key] = icon
+    return icon

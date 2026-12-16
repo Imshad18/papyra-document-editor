@@ -15,16 +15,37 @@ from PySide6.QtPrintSupport import (QPrintDialog, QPrinter, QPrintPreviewDialog)
 from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox,
                                QFileDialog, QFontComboBox, QInputDialog,
                                QLabel, QMainWindow, QMenu, QMessageBox,
-                               QSlider, QTextEdit, QToolBar, QWidget)
+                               QSlider, QTextEdit, QToolBar, QVBoxLayout,
+                               QWidget)
 
 from . import docxio, icons, settings
 from .dialogs import (FindReplaceDialog, InsertTableDialog, PageSetupDialog,
                       ShortcutsDialog, WordCountDialog)
+from .pageview import PageCanvas, PageRuler
 from .pdfexport import PageSetup, export_qdocument_pdf, print_qdocument
 
-DOC_FILTER = ("Document (*.docx);;Legacy Document (*.doc);;"
-              "Rich Text (*.rtf);;OpenDocument Text (*.odt);;"
-              "Web Page (*.html *.htm);;Plain Text (*.txt);;All Files (*)")
+OPEN_FILTER = (
+    "All Documents (*.docx *.docm *.dotx *.doc *.dot *.rtf *.odt *.ott "
+    "*.txt *.md *.log *.html *.htm);;"
+    "Word Document (*.docx *.docm *.dotx);;"
+    "Word 97-2003 Document (*.doc *.dot);;"
+    "Rich Text Format (*.rtf);;"
+    "OpenDocument Text (*.odt *.ott);;"
+    "Web Page (*.html *.htm);;"
+    "Plain Text (*.txt *.md *.log);;"
+    "All Files (*)")
+
+SAVE_FILTER = (
+    "Word Document (*.docx);;"
+    "Word 97-2003 Document (*.doc);;"
+    "Rich Text Format (*.rtf);;"
+    "OpenDocument Text (*.odt);;"
+    "PDF Document (*.pdf);;"
+    "Web Page (*.html);;"
+    "Plain Text (*.txt);;"
+    "All Files (*)")
+
+DOC_FILTER = OPEN_FILTER            # kept for older callers
 
 FONT_SIZES = ["8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28",
               "32", "36", "48", "72"]
@@ -41,86 +62,6 @@ STYLES = [
 ]
 
 
-class Editor(QTextEdit):
-    """QTextEdit with image paste, ctrl+wheel zoom and link following."""
-
-    zoomChanged = Signal(int)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptRichText(True)
-        self.setTabStopDistance(48)
-        self.setMouseTracking(True)
-        self._zoom = 100
-
-    def canInsertFromMimeData(self, source):
-        return source.hasImage() or source.hasUrls() or super().canInsertFromMimeData(source)
-
-    def insertFromMimeData(self, source):
-        if source.hasImage():
-            image = source.imageData()
-            if isinstance(image, QImage) and not image.isNull():
-                self._insert_image(image, f"pasted_{id(image)}")
-                return
-        if source.hasUrls():
-            for url in source.urls():
-                path = url.toLocalFile()
-                if path and os.path.splitext(path)[1].lower() in (
-                        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"):
-                    img = QImage(path)
-                    if not img.isNull():
-                        self._insert_image(img, path)
-                        return
-        super().insertFromMimeData(source)
-
-    def _insert_image(self, image: QImage, name: str):
-        max_w = 620
-        if image.width() > max_w:
-            image = image.scaledToWidth(max_w, Qt.TransformationMode.SmoothTransformation)
-        self.document().addResource(QTextDocument.ResourceType.ImageResource,
-                                    QUrl(name), image)
-        fmt = QTextImageFormat()
-        fmt.setName(name)
-        fmt.setWidth(image.width())
-        fmt.setHeight(image.height())
-        self.textCursor().insertImage(fmt)
-
-    def wheelEvent(self, event):
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            delta = event.angleDelta().y()
-            self.apply_zoom(self._zoom + (10 if delta > 0 else -10))
-            event.accept()
-            return
-        super().wheelEvent(event)
-
-    def apply_zoom(self, percent: int):
-        percent = max(30, min(400, int(percent)))
-        if percent == self._zoom:
-            return
-        factor = percent / self._zoom
-        self._zoom = percent
-        # zoomIn works in points; scale the base font instead for exactness
-        f = self.font()
-        f.setPointSizeF(max(2.0, f.pointSizeF() * factor))
-        self.setFont(f)
-        self.zoomChanged.emit(percent)
-
-    def zoom_percent(self):
-        return self._zoom
-
-    def mouseMoveEvent(self, event):
-        anchor = self.anchorAt(event.position().toPoint())
-        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if anchor
-                                  else Qt.CursorShape.IBeamCursor)
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        anchor = self.anchorAt(event.position().toPoint())
-        if anchor and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            QDesktopServices.openUrl(QUrl(anchor))
-        super().mouseReleaseEvent(event)
-
-
 class WordWindow(QMainWindow):
     closed = Signal(object)
 
@@ -132,10 +73,18 @@ class WordWindow(QMainWindow):
         self.find_dialog = None
         self._loading = False
 
-        self.editor = Editor(self)
-        self.setCentralWidget(self.editor)
+        self.editor = PageCanvas(page=self.page)
+        self.ruler = PageRuler(self.editor)
+
+        centre = QWidget(self)
+        box = QVBoxLayout(centre)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.ruler)
+        box.addWidget(self.editor, 1)
+        self.setCentralWidget(centre)
         self.setWindowIcon(icons.app_icon())
-        self.resize(1180, 820)
+        self.resize(1200, 860)
 
         self._build_actions()
         self._build_menus()
@@ -148,6 +97,7 @@ class WordWindow(QMainWindow):
         self.editor.document().modificationChanged.connect(self._update_title)
         self.editor.document().contentsChanged.connect(self._schedule_counts)
         self.editor.zoomChanged.connect(self._on_zoom_changed)
+        self.editor.pageChanged.connect(self._on_page_changed)
 
         self._count_timer = QTimer(self)
         self._count_timer.setSingleShot(True)
@@ -158,7 +108,10 @@ class WordWindow(QMainWindow):
                      int(settings.get("writer/size", 11)))
         self.editor.setFont(base)
         self.editor.document().setDefaultFont(base)
+        self.editor.set_margin_guides(settings.get("writer/guides", False))
         self._set_page_width_mode(settings.get("writer/pageWidth", True))
+        self.editor.set_zoom(int(settings.get("writer/zoom", 100)))
+        self.ruler.setVisible(settings.get("writer/ruler", True))
 
         if path:
             self.load(path)
@@ -184,34 +137,37 @@ class WordWindow(QMainWindow):
         return a
 
     def _build_actions(self):
+        icons.sync_theme()
         ed = self.editor
         self.a_new = self._act("&New Document", self.ctx.new_document, "Ctrl+N",
                                icons.doc_icon(letter="W"))
         self.a_new_sheet = self._act("New &Workbook", self.ctx.new_workbook,
                                      "Ctrl+Shift+N", icons.grid_icon())
         self.a_open = self._act("&Open…", self.open_file, "Ctrl+O",
-                                icons.glyph("📂", family="Segoe UI Emoji"))
+                                icons.tool_icon("open"))
+        self.a_open_pdf = self._act("Open &PDF…", self.open_pdf_file,
+                                    icon=icons.pdf_icon())
         self.a_save = self._act("&Save", self.save, "Ctrl+S",
-                                icons.glyph("💾", family="Segoe UI Emoji"))
+                                icons.tool_icon("save"))
         self.a_save_as = self._act("Save &As…", self.save_as, "Ctrl+Shift+S")
         self.a_pdf = self._act("Export as &PDF…", self.export_pdf, "Ctrl+Shift+P",
                                icons.pdf_icon())
         self.a_print = self._act("&Print…", self.print_doc, "Ctrl+P",
-                                 icons.glyph("🖨", family="Segoe UI Emoji"))
+                                 icons.tool_icon("print"))
         self.a_preview = self._act("Print Pre&view…", self.print_preview)
         self.a_page_setup = self._act("Page Set&up…", self.page_setup)
         self.a_close = self._act("&Close Window", self.close, "Ctrl+W")
 
         self.a_undo = self._act("&Undo", ed.undo, "Ctrl+Z", icons.arrow_icon("left"))
         self.a_redo = self._act("&Redo", ed.redo, "Ctrl+Y", icons.arrow_icon("right"))
-        self.a_cut = self._act("Cu&t", ed.cut, "Ctrl+X", icons.glyph("✂", family="Segoe UI Symbol"))
-        self.a_copy = self._act("&Copy", ed.copy, "Ctrl+C", icons.glyph("⧉", family="Segoe UI Symbol"))
-        self.a_paste = self._act("&Paste", ed.paste, "Ctrl+V", icons.glyph("📋", family="Segoe UI Emoji"))
+        self.a_cut = self._act("Cu&t", ed.cut, "Ctrl+X", icons.tool_icon("cut"))
+        self.a_copy = self._act("&Copy", ed.copy, "Ctrl+C", icons.tool_icon("copy"))
+        self.a_paste = self._act("&Paste", ed.paste, "Ctrl+V", icons.tool_icon("paste"))
         self.a_paste_plain = self._act("Paste &Special (plain text)",
                                        self.paste_plain, "Ctrl+Shift+V")
         self.a_select_all = self._act("Select &All", ed.selectAll, "Ctrl+A")
         self.a_find = self._act("&Find…", lambda: self.show_find(False), "Ctrl+F",
-                                icons.glyph("🔍", family="Segoe UI Emoji"))
+                                icons.tool_icon("find"))
         self.a_replace = self._act("R&eplace…", lambda: self.show_find(True), "Ctrl+H")
 
         ed.undoAvailable.connect(self.a_undo.setEnabled)
@@ -266,16 +222,18 @@ class WordWindow(QMainWindow):
 
         self.a_ins_table = self._act("&Table…", self.insert_table, icon=icons.grid_icon())
         self.a_ins_image = self._act("&Picture…", self.insert_image,
-                                     icon=icons.glyph("🖼", family="Segoe UI Emoji"))
+                                     icon=icons.tool_icon("image"))
         self.a_ins_link = self._act("&Hyperlink…", self.insert_link, "Ctrl+K",
-                                    icons.glyph("🔗", family="Segoe UI Emoji"))
-        self.a_ins_break = self._act("Page &Break", self.insert_page_break, "Ctrl+Return")
+                                    icons.tool_icon("link"))
+        self.a_ins_break = self._act("Page &Break", self.insert_page_break,
+                                     "Ctrl+Return", icons.tool_icon("break"))
         self.a_ins_rule = self._act("Horizontal &Line", self.insert_rule)
         self.a_ins_date = self._act("&Date", lambda: self.insert_text(
             datetime.date.today().strftime("%d %B %Y")), "Ctrl+;")
         self.a_ins_time = self._act("Ti&me", lambda: self.insert_text(
             datetime.datetime.now().strftime("%H:%M")), "Ctrl+Shift+;")
-        self.a_ins_symbol = self._act("&Symbol…", self.insert_symbol)
+        self.a_ins_symbol = self._act("&Symbol…", self.insert_symbol,
+                                      icon=icons.tool_icon("symbol"))
 
         self.a_row_above = self._act("Insert Row &Above", lambda: self.table_op("row_above"))
         self.a_row_below = self._act("Insert Row &Below", lambda: self.table_op("row_below"))
@@ -293,11 +251,21 @@ class WordWindow(QMainWindow):
         self.a_dark.setChecked(settings.get("ui/dark", False))
         self.a_pagewidth = self._act("&Page Width Layout", self.toggle_page_width,
                                      checkable=True)
-        self.a_zoom_in = self._act("Zoom &In", lambda: self.editor.apply_zoom(
+        self.a_zoom_in = self._act("Zoom &In", lambda: self.editor.set_zoom(
             self.editor.zoom_percent() + 10), "Ctrl++")
-        self.a_zoom_out = self._act("Zoom &Out", lambda: self.editor.apply_zoom(
+        self.a_zoom_out = self._act("Zoom &Out", lambda: self.editor.set_zoom(
             self.editor.zoom_percent() - 10), "Ctrl+-")
-        self.a_zoom_reset = self._act("&Reset Zoom", lambda: self.editor.apply_zoom(100), "Ctrl+0")
+        self.a_zoom_reset = self._act("&Reset Zoom", lambda: self.editor.set_zoom(100), "Ctrl+0")
+        self.a_zoom_page = self._act("Fit &Whole Page",
+                                     lambda: self.editor.zoom_to_fit(True))
+        self.a_zoom_width = self._act("Fit Page &Width",
+                                      lambda: self.editor.zoom_to_fit(False))
+        self.a_ruler = self._act("Show &Ruler", self.toggle_ruler, checkable=True)
+        self.a_ruler.setChecked(settings.get("writer/ruler", True))
+        self.a_guides = self._act("Show &Margin Guides", self.toggle_guides,
+                                  checkable=True)
+        self.a_guides.setChecked(settings.get("writer/guides", False))
+        self.a_goto = self._act("&Go to Page…", self.go_to_page, "Ctrl+G")
         self.a_fullscreen = self._act("&Full Screen", self.toggle_fullscreen, "F11",
                                       checkable=True)
         self.a_assoc = self._act("File &Associations…", self.ctx.file_associations)
@@ -311,6 +279,7 @@ class WordWindow(QMainWindow):
         m.addAction(self.a_new)
         m.addAction(self.a_new_sheet)
         m.addAction(self.a_open)
+        m.addAction(self.a_open_pdf)
         self.recent_menu = m.addMenu("Open &Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         m.addSeparator()
@@ -356,9 +325,10 @@ class WordWindow(QMainWindow):
             m.addSeparator() if a is None else m.addAction(a)
 
         m = mb.addMenu("&View")
-        for a in (self.a_zoom_in, self.a_zoom_out, self.a_zoom_reset, None,
-                  self.a_pagewidth, self.a_dark, self.a_readonly, None,
-                  self.a_fullscreen):
+        for a in (self.a_pagewidth, self.a_ruler, self.a_guides, None,
+                  self.a_zoom_in, self.a_zoom_out, self.a_zoom_reset,
+                  self.a_zoom_width, self.a_zoom_page, None, self.a_goto,
+                  None, self.a_dark, self.a_readonly, None, self.a_fullscreen):
             m.addSeparator() if a is None else m.addAction(a)
 
         m = mb.addMenu("&Tools")
@@ -436,31 +406,36 @@ class WordWindow(QMainWindow):
 
     def _build_status(self):
         sb = self.statusBar()
+        sb.setSizeGripEnabled(True)
+        self.lbl_page = QLabel("Page 1 of 1")
+        self.lbl_page.setToolTip("Click to jump to a page")
+        self.lbl_page.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_counts = QLabel("0 words")
         self.lbl_pos = QLabel("Ln 1, Col 1")
         self.lbl_info = QLabel("")
+        sb.addWidget(self.lbl_page)
         sb.addWidget(self.lbl_counts)
         sb.addWidget(self.lbl_pos)
         sb.addWidget(self.lbl_info, 1)
 
+        credit = QLabel("Papyra — by Shadab")
+        credit.setStyleSheet("color:palette(mid);padding-right:8px")
+        sb.addPermanentWidget(credit)
+
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.zoom_slider.setRange(30, 300)
+        self.zoom_slider.setRange(25, 500)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setFixedWidth(140)
-        self.zoom_slider.valueChanged.connect(self.editor.apply_zoom)
+        self.zoom_slider.valueChanged.connect(self.editor.set_zoom)
         self.lbl_zoom = QLabel("100%")
+        self.lbl_zoom.setFixedWidth(44)
         sb.addPermanentWidget(self.zoom_slider)
         sb.addPermanentWidget(self.lbl_zoom)
 
     def _apply_theme(self):
         dark = settings.get("ui/dark", False)
-        if dark:
-            self.editor.setStyleSheet(
-                "QTextEdit{background:#1e1e1e;color:#e8e8e8;"
-                "selection-background-color:#264f78;padding:24px}")
-        else:
-            self.editor.setStyleSheet(
-                "QTextEdit{background:#ffffff;color:#1a1a1a;padding:24px}")
+        self.editor.set_dark(dark)
+        self.ruler.update()
         self.a_dark.setChecked(dark)
 
     # ------------------------------------------------------------------
@@ -481,9 +456,12 @@ class WordWindow(QMainWindow):
             self.path = os.path.abspath(path)
             self.editor.document().setModified(False)
             settings.push_recent(self.path)
-            self.lbl_info.setText(note)
+            # a note belongs in the status bar, not in a modal box the user
+            # has to dismiss every single time they open a file
+            self.lbl_info.setText(note.split(".")[0] + "." if note else "")
+            self.lbl_info.setToolTip(note)
             if note:
-                QMessageBox.information(self, "Opened with limitations", note)
+                self.statusBar().showMessage(note, 12000)
         except Exception as exc:
             QMessageBox.critical(self, "Cannot open file",
                                  f"{os.path.basename(path)}\n\n{exc}")
@@ -495,11 +473,12 @@ class WordWindow(QMainWindow):
 
     def open_file(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open Document", self._start_dir(),
-            "All Supported (*.docx *.doc *.docm *.rtf *.odt *.txt *.html *.htm);;"
-            + DOC_FILTER)
+            self, "Open Document", self._start_dir(), OPEN_FILTER)
         if path:
             self.ctx.open_path(path, prefer=self)
+
+    def open_pdf_file(self):
+        self.ctx.open_pdf_dialog(self)
 
     def _start_dir(self):
         return os.path.dirname(self.path) if self.path else \
@@ -512,11 +491,15 @@ class WordWindow(QMainWindow):
 
     def save_as(self) -> bool:
         start = self.path or os.path.join(self._start_dir(), "Document.docx")
-        path, _ = QFileDialog.getSaveFileName(self, "Save Document As", start, DOC_FILTER)
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Save Document As", start, SAVE_FILTER)
         if not path:
             return False
         if not os.path.splitext(path)[1]:
-            path += ".docx"
+            # take the extension from the filter the user picked
+            import re as _re
+            match = _re.search(r"\*(\.[a-z0-9]+)", chosen or "")
+            path += match.group(1) if match else ".docx"
         return self._write(path)
 
     def _write(self, path: str) -> bool:
@@ -558,7 +541,7 @@ class WordWindow(QMainWindow):
             self, "PDF created", f"Saved to:\n{path}\n\nOpen it now?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         ) == QMessageBox.StandardButton.Yes:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            self.ctx.open_path(path)
 
     def print_doc(self):
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
@@ -581,6 +564,8 @@ class WordWindow(QMainWindow):
         dlg = PageSetupDialog(self, self.page)
         if dlg.exec() == PageSetupDialog.DialogCode.Accepted:
             self.page = dlg.apply()
+            self.editor.set_page_setup(self.page)
+            self.ruler.update()
             self._set_page_width_mode(self.a_pagewidth.isChecked())
 
     def open_folder(self):
@@ -867,7 +852,7 @@ class WordWindow(QMainWindow):
         if img.isNull():
             QMessageBox.warning(self, "Insert Picture", "That image could not be read.")
             return
-        self.editor._insert_image(img, path)
+        self.editor.insert_image(img, path)
 
     def insert_link(self):
         cursor = self.editor.textCursor()
@@ -895,13 +880,7 @@ class WordWindow(QMainWindow):
         self.editor.setCurrentCharFormat(plain)
 
     def insert_page_break(self):
-        cursor = self.editor.textCursor()
-        fmt = QTextBlockFormat()
-        fmt.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore)
-        cursor.insertBlock(fmt)
-        reset = QTextBlockFormat()
-        reset.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_Auto)
-        cursor.mergeBlockFormat(reset)
+        self.editor.insert_page_break()
 
     def insert_rule(self):
         self.editor.textCursor().insertHtml("<hr>")
@@ -967,13 +946,34 @@ class WordWindow(QMainWindow):
         settings.put("writer/pageWidth", self.a_pagewidth.isChecked())
 
     def _set_page_width_mode(self, on: bool):
+        """On: real sheets of paper. Off: one continuous strip (web layout)."""
         self.a_pagewidth.setChecked(on)
-        if on:
-            px = int(self.page.content_width_in * 96 * self.editor.zoom_percent() / 100)
-            self.editor.setLineWrapMode(QTextEdit.LineWrapMode.FixedPixelWidth)
-            self.editor.setLineWrapColumnOrWidth(px)
+        self.editor.set_page_mode(on)
+        self.ruler.setVisible(on and self.a_ruler.isChecked())
+        self._on_page_changed(self.editor.current_page(),
+                              self.editor.page_count())
+
+    def toggle_ruler(self):
+        show = self.a_ruler.isChecked()
+        settings.put("writer/ruler", show)
+        self.ruler.setVisible(show and self.a_pagewidth.isChecked())
+
+    def toggle_guides(self):
+        settings.put("writer/guides", self.a_guides.isChecked())
+        self.editor.set_margin_guides(self.a_guides.isChecked())
+
+    def go_to_page(self):
+        total = self.editor.page_count()
+        number, ok = QInputDialog.getInt(self, "Go to Page", f"Page (1-{total}):",
+                                         self.editor.current_page(), 1, total)
+        if ok:
+            self.editor.go_to_page(number)
+
+    def _on_page_changed(self, current: int, total: int):
+        if self.editor.page_mode():
+            self.lbl_page.setText(f"Page {current} of {total}")
         else:
-            self.editor.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+            self.lbl_page.setText("Web layout")
 
     def toggle_fullscreen(self):
         self.showFullScreen() if self.a_fullscreen.isChecked() else self.showNormal()
@@ -1045,14 +1045,16 @@ class WordWindow(QMainWindow):
         text = self.editor.toPlainText()
         words = len([w for w in text.split() if any(ch.isalnum() for ch in w)])
         self.lbl_counts.setText(f"{words} words, {len(text)} characters")
+        self._on_page_changed(self.editor.current_page(),
+                              self.editor.page_count())
 
     def _on_zoom_changed(self, percent):
         self.lbl_zoom.setText(f"{percent}%")
         self.zoom_slider.blockSignals(True)
         self.zoom_slider.setValue(percent)
         self.zoom_slider.blockSignals(False)
-        if self.a_pagewidth.isChecked():
-            self._set_page_width_mode(True)
+        self.ruler.update()
+        settings.put("writer/zoom", percent)
 
     def _update_title(self, *_):
         name = os.path.basename(self.path) if self.path else "Untitled Document"

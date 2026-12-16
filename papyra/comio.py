@@ -39,17 +39,46 @@ def _temp_path(suffix: str) -> str:
 # detection
 # --------------------------------------------------------------------------
 def _has_com() -> bool:
+    """True only when Windows really has an office suite registered.
+
+    Having the comtypes package installed proves nothing - it ships with
+    Papyra. What matters is whether the COM class actually exists, which
+    the registry answers without starting anything.
+    """
     if not sys.platform.startswith("win"):
         return False
     try:
         import comtypes.client  # noqa: F401
-        return True
     except Exception:
         try:
             import win32com.client  # noqa: F401
-            return True
         except Exception:
             return False
+    return _progid_registered("Word.Application") or \
+        _progid_registered("Excel.Application")
+
+
+def _progid_registered(progid: str) -> bool:
+    try:
+        import winreg
+    except ImportError:
+        return False
+    for root in (winreg.HKEY_CLASSES_ROOT,):
+        try:
+            with winreg.OpenKey(root, rf"{progid}\\CurVer"):
+                return True
+        except OSError:
+            pass
+        try:
+            with winreg.OpenKey(root, rf"{progid}\\CLSID"):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def word_com_available() -> bool:
+    return sys.platform.startswith("win") and _progid_registered("Word.Application")
 
 
 def _com_app(progid: str):

@@ -256,20 +256,23 @@ class SheetWindow(QMainWindow):
         return a
 
     def _build_actions(self):
+        icons.sync_theme()
         self.a_new = self._act("New &Workbook", self.ctx.new_workbook, "Ctrl+N",
                                icons.grid_icon())
         self.a_new_doc = self._act("New &Document", self.ctx.new_document,
                                    "Ctrl+Shift+N", icons.doc_icon(letter="W"))
         self.a_open = self._act("&Open…", self.open_file, "Ctrl+O",
-                                icons.glyph("📂", family="Segoe UI Emoji"))
+                                icons.tool_icon("open"))
+        self.a_open_pdf = self._act("Open &PDF…", self.open_pdf_file,
+                                    icon=icons.pdf_icon())
         self.a_save = self._act("&Save", self.save, "Ctrl+S",
-                                icons.glyph("💾", family="Segoe UI Emoji"))
+                                icons.tool_icon("save"))
         self.a_save_as = self._act("Save &As…", self.save_as, "Ctrl+Shift+S")
         self.a_pdf = self._act("Export as &PDF…", self.export_pdf, "Ctrl+Shift+P",
                                icons.pdf_icon())
         self.a_csv = self._act("Export Sheet as &CSV…", self.export_csv)
         self.a_print = self._act("&Print…", self.print_sheet, "Ctrl+P",
-                                 icons.glyph("🖨", family="Segoe UI Emoji"))
+                                 icons.tool_icon("print"))
         self.a_preview = self._act("Print Pre&view…", self.print_preview)
         self.a_page_setup = self._act("Page Set&up…", self.page_setup)
         self.a_close = self._act("&Close Window", self.close, "Ctrl+W")
@@ -278,16 +281,16 @@ class SheetWindow(QMainWindow):
         self.a_redo = self._act("&Redo", self.do_redo, "Ctrl+Y", icons.arrow_icon("right"))
         self.a_undo.setEnabled(False)
         self.a_redo.setEnabled(False)
-        self.a_cut = self._act("Cu&t", self.cut, "Ctrl+X", icons.glyph("✂", family="Segoe UI Symbol"))
-        self.a_copy = self._act("&Copy", self.copy, "Ctrl+C", icons.glyph("⧉", family="Segoe UI Symbol"))
-        self.a_paste = self._act("&Paste", self.paste, "Ctrl+V", icons.glyph("📋", family="Segoe UI Emoji"))
+        self.a_cut = self._act("Cu&t", self.cut, "Ctrl+X", icons.tool_icon("cut"))
+        self.a_copy = self._act("&Copy", self.copy, "Ctrl+C", icons.tool_icon("copy"))
+        self.a_paste = self._act("&Paste", self.paste, "Ctrl+V", icons.tool_icon("paste"))
         self.a_paste_values = self._act("Paste &Values Only", lambda: self.paste(values_only=True),
                                         "Ctrl+Shift+V")
         self.a_clear = self._act("Clear &Contents", self.clear_contents, "Del")
         self.a_clear_fmt = self._act("Clear &Formats", lambda: self.clear_contents(formats=True))
         self.a_select_all = self._act("Select &All", self.view.selectAll, "Ctrl+A")
         self.a_find = self._act("&Find…", lambda: self.show_find(False), "Ctrl+F",
-                                icons.glyph("🔍", family="Segoe UI Emoji"))
+                                icons.tool_icon("find"))
         self.a_replace = self._act("R&eplace…", lambda: self.show_find(True), "Ctrl+H")
         self.a_goto = self._act("&Go To…", self.goto_dialog, "Ctrl+G")
         self.a_fill_down = self._act("Fill &Down", lambda: self.fill("down"), "Ctrl+D")
@@ -387,7 +390,7 @@ class SheetWindow(QMainWindow):
     def _build_menus(self):
         mb = self.menuBar()
         m = mb.addMenu("&File")
-        for a in (self.a_new, self.a_new_doc, self.a_open):
+        for a in (self.a_new, self.a_new_doc, self.a_open, self.a_open_pdf):
             m.addAction(a)
         self.recent_menu = m.addMenu("Open &Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
@@ -586,6 +589,9 @@ class SheetWindow(QMainWindow):
         if path:
             self.ctx.open_path(path, prefer=self)
 
+    def open_pdf_file(self):
+        self.ctx.open_pdf_dialog(self)
+
     def _start_dir(self):
         return os.path.dirname(self.wb.path) if self.wb.path else \
             settings.get("lastDir", os.path.expanduser("~"))
@@ -670,7 +676,7 @@ class SheetWindow(QMainWindow):
             self, "PDF created", f"Saved to:\n{path}\n\nOpen it now?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         ) == QMessageBox.StandardButton.Yes:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            self.ctx.open_path(path)
 
     def export_csv(self):
         default = os.path.join(self._start_dir(), f"{self.sheet.name}.csv")

@@ -599,6 +599,11 @@ class ShortcutsDialog(QDialog):
         ("Ctrl+Arrow", "Jump to the edge of the data (Sheet)"),
         ("Ctrl+Home / Ctrl+End", "Go to the start / end"),
         ("Ctrl+ +/-", "Zoom in / out"),
+        ("Ctrl+1 / Ctrl+2", "Fit width / fit page (PDF)"),
+        ("Ctrl+PgUp / Ctrl+PgDn", "Previous / next page (PDF)"),
+        ("Ctrl+G", "Go to page (PDF)"),
+        ("F3 / Shift+F3", "Next / previous search match (PDF)"),
+        ("F9", "Show or hide the sidebar (PDF)"),
         ("F11", "Full screen"),
     ]
 

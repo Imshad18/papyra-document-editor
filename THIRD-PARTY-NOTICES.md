@@ -7,6 +7,8 @@ releases of Papyra satisfy their attribution requirements.
 | Component | Licence | Used for |
 | --- | --- | --- |
 | [Qt for Python (PySide6)](https://www.qt.io/qt-for-python) and the underlying Qt libraries | LGPL v3 | the entire user interface, printing and PDF output |
+| [Qt PDF](https://doc.qt.io/qt-6/qtpdf-index.html) (`Qt6Pdf`, part of PySide6) | LGPL v3 | rendering and searching `.pdf` files in the PDF reader |
+| [PDFium](https://pdfium.googlesource.com/pdfium/) — bundled inside Qt PDF | BSD 3-Clause | the PDF rasteriser Qt PDF is built on |
 | [python-docx](https://github.com/python-openxml/python-docx) | MIT | reading and writing `.docx` |
 | [openpyxl](https://openpyxl.readthedocs.io/) | MIT | reading and writing `.xlsx` |
 | [xlrd](https://github.com/python-excel/xlrd) | BSD 3-Clause | reading legacy `.xls` |

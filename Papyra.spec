@@ -17,6 +17,7 @@ a = Analysis(
     hiddenimports=[
         "openpyxl", "openpyxl.cell._writer", "docx", "xlrd", "lxml._elementpath",
         "PySide6.QtPrintSupport", "PySide6.QtCharts", "PySide6.QtSvg",
+        "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtNetwork",
     ],
     hookspath=[],
     hooksconfig={},
@@ -25,7 +26,7 @@ a = Analysis(
         "tkinter", "matplotlib", "numpy", "scipy", "pandas", "PIL",
         "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuick3D",
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets",
-        "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtNetwork",
+        "PySide6.Qt3DCore", "PySide6.QtMultimedia",
         "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtSql",
         "PySide6.QtTest", "PySide6.QtDesigner",
     ],

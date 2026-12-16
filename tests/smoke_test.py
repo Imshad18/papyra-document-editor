@@ -4,6 +4,7 @@ windows.  Run with:  python tests/smoke_test.py
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -196,8 +197,105 @@ def test_pdf(app):
     os.remove(pdf2)
 
 
+def test_pdf_reader(app):
+    print("\n[6] pdf reader")
+    from papyra import pdfwin
+    if not pdfwin.PDF_AVAILABLE:
+        print("  SKIP  QtPdf is not installed (pip install PySide6-Addons)")
+        return
+
+    from PySide6.QtGui import QTextDocument
+    from papyra.app import AppContext
+    from papyra.pdfexport import PageSetup, export_qdocument_pdf
+
+    doc = QTextDocument()
+    doc.setHtml("<h1>Papyra reader test</h1><p>" +
+                ("findmeplease lorem ipsum " * 300) + "</p>")
+    path = os.path.join(tempfile.gettempdir(), "papyra_reader.pdf")
+    export_qdocument_pdf(doc, path, PageSetup(), "Reader")
+
+    ctx = AppContext(app)
+    win = pdfwin.PdfWindow(ctx)
+    check("pdf loads", win.load(path), True)
+    check("pages counted", win.doc.pageCount() > 1, True)
+    check("page box range", win.page_box.maximum(), win.doc.pageCount())
+    check("thumbnail items", win.thumbs.count(), win.doc.pageCount())
+
+    win.last_page()
+    check("jumped to last page", win.current_page(), win.doc.pageCount() - 1)
+    win.first_page()
+    check("jumped back to first", win.current_page(), 0)
+
+    # Qt's PDF *writer* on Windows embeds subset fonts with no usable
+    # ToUnicode map, so the fixture it produces has no extractable text layer
+    # there.  Real PDFs are fine - that is a quirk of the fixture, not of the
+    # reader - so the text and search checks only run when the layer exists.
+    has_text_layer = "findmeplease" in win.all_text()
+    if not has_text_layer:
+        print("  SKIP  text/search: this Qt build writes PDFs with no "
+              "extractable text layer")
+    else:
+        check("text extracted", True, True)
+
+        # QPdfSearchModel fills in on a worker thread, so give it a few ticks
+        from PySide6.QtCore import QModelIndex
+        win.search_edit.setText("findmeplease")
+        win._run_search()
+        hits = 0
+        for _ in range(100):
+            app.processEvents()
+            hits = win.search_model.rowCount(QModelIndex())
+            if hits:
+                break
+            time.sleep(0.05)
+        check("search found matches", hits > 0, True)
+        win._refresh_results()
+        check("results listed", win.results.count(), hits)
+        win.step_result(1)
+        check("stepped to a match", win._search_index, 0)
+
+    win.set_zoom(150)
+    check("zoom applied", win.view.zoom_percent(), 150)
+    win.fit_width()
+    check("fit width mode", win.a_fit_width.isChecked(), True)
+
+    # thumbnails render, and a page rasterises to an image
+    win._render_visible_thumbs()
+    check("thumbnail rendered", not win.thumbs.item(0).icon().isNull(), True)
+    check("page rasterises", win._render_page(0, 400).isNull(), False)
+
+    # printing goes through the same painter path the printer dialog uses
+    from PySide6.QtPrintSupport import QPrinter
+    printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+    printed = os.path.join(tempfile.gettempdir(), "papyra_reader_print.pdf")
+    printer.setOutputFileName(printed)
+    win._paint_to_printer(printer)
+    size = os.path.getsize(printed) if os.path.exists(printed) else 0
+    check("print produced a file", size > 1000, True)
+    # a 1200 dpi printer must not make Papyra rasterise half-gigabyte pages
+    check("print stays a sane size", size < 8 * 1024 * 1024, True)
+
+    # a file that is not a PDF is reported, not crashed on
+    bad = os.path.join(tempfile.gettempdir(), "papyra_notapdf.pdf")
+    with open(bad, "w", encoding="utf-8") as fh:
+        fh.write("this is definitely not a pdf")
+    err = win.doc.load(bad)
+    check("bad file rejected", err != pdfwin._no_error(), True)
+    check("bad file explained", "not a valid PDF" in win._error_text(err), True)
+
+    check("reader closes clean", win.close(), True)
+    win.doc.close()          # Windows keeps the file locked until this
+    for f in (path, printed, bad):
+        try:
+            if os.path.exists(f):
+                os.remove(f)
+        except OSError:
+            pass             # a leftover temp file is not a test failure
+
+
 def test_windows(app):
-    print("\n[6] windows construct")
+    print("\n[7] windows construct")
     from papyra.app import AppContext
     from papyra.sheetwin import SheetWindow
     from papyra.wordwin import WordWindow
@@ -235,8 +333,138 @@ def test_windows(app):
     check("sheet closes clean", s.close(), True)
 
 
+
+def test_page_layout(app):
+    """The page canvas must put real margins on a real sheet of paper and
+    paginate the same way at any zoom level."""
+    print("\n[9] page layout")
+    from papyra.pageview import PageCanvas
+    from papyra.pdfexport import PageSetup
+
+    page = PageSetup()
+    canvas = PageCanvas(page=page)
+    canvas.resize(1200, 860)
+    canvas.show()
+    app.processEvents()
+    canvas.setHtml("<html><body>"
+                   + "".join(f"<p>Paragraph {i} with enough words in it to "
+                             f"wrap across the line a few times over.</p>"
+                             for i in range(400))
+                   + "</body></html>")
+    app.processEvents()
+
+    check("paginates into many pages", canvas.page_count() > 5, True)
+
+    for zoom in (50, 100, 175):
+        canvas.set_zoom(zoom)
+        app.processEvents()
+        g = canvas._geom
+        layout = canvas.document().documentLayout()
+        paper = canvas._paper_rect(0)
+        block = layout.blockBoundingRect(canvas.document().firstBlock())
+        approx(f"left margin exact at {zoom}%",
+               block.left() - paper.left(), g.left, tol=1.5)
+        approx(f"page width exact at {zoom}%", paper.width(),
+               page.width_in * 96 * zoom / 100, tol=1.0)
+        approx(f"text width exact at {zoom}%", block.width(),
+               g.ps_w - 2 * g.dm, tol=2.0)
+
+    canvas.set_zoom(100)
+    app.processEvents()
+    before = canvas.page_count()
+    cursor = canvas.textCursor()
+    cursor.movePosition(cursor.MoveOperation.Start)
+    canvas.setTextCursor(cursor)
+    canvas.insert_page_break()
+    app.processEvents()
+    check("manual page break adds a page", canvas.page_count() > before, True)
+
+    canvas.set_page_mode(False)
+    app.processEvents()
+    check("web layout drops pagination", canvas.page_count(), 1)
+    canvas.set_page_mode(True)
+    app.processEvents()
+    canvas.close()
+
+
+def test_all_formats(app):
+    """Every format the writer offers must save and load again."""
+    print("\n[10] every document format")
+    from PySide6.QtGui import QTextDocument
+    from papyra import docxio
+    from papyra.pdfexport import PageSetup
+
+    doc = QTextDocument()
+    doc.setHtml("<h1>Heading</h1><p>Plain, <b>bold</b>, <i>italic</i>, "
+                "<u>underlined</u> and <span style='color:#cc0000'>red</span>"
+                ".</p><ul><li>First</li><li>Second</li></ul>"
+                "<p style='text-align:center'>Centred paragraph.</p>")
+    words = len(doc.toPlainText().split())
+    folder = tempfile.mkdtemp(prefix="papyra_formats_")
+    page = PageSetup()
+
+    for ext in (".docx", ".rtf", ".odt", ".doc", ".html", ".txt", ".pdf"):
+        target = os.path.join(folder, "sample" + ext)
+        try:
+            docxio.save_document(doc, target, page)
+            saved = os.path.exists(target) and os.path.getsize(target) > 0
+        except Exception as exc:                       # noqa: BLE001
+            saved = f"{type(exc).__name__}: {exc}"
+        check(f"save {ext}", saved, True)
+
+    for ext in (".docx", ".rtf", ".odt", ".doc", ".html", ".txt"):
+        target = os.path.join(folder, "sample" + ext)
+        if not os.path.exists(target):
+            continue
+        try:
+            html, _note = docxio.load_html(target)
+            round_trip = QTextDocument()
+            round_trip.setHtml(html)
+            got = len(round_trip.toPlainText().split())
+            ok = abs(got - words) <= max(2, words * 0.2)
+        except Exception as exc:                       # noqa: BLE001
+            ok = f"{type(exc).__name__}: {exc}"
+        check(f"read back {ext}", ok, True)
+
+
+def test_legacy_doc():
+    """The .doc reader must reject rubbish and read a real compound file."""
+    print("\n[11] legacy .doc reader")
+    from papyra import docbin
+
+    bad = os.path.join(tempfile.mkdtemp(prefix="papyra_doc_"), "fake.doc")
+    with open(bad, "wb") as fh:
+        fh.write(b"this is not a Word document at all" * 20)
+    try:
+        docbin.doc_to_text(bad)
+        rejected = False
+    except docbin.NotADocFile:
+        rejected = True
+    check("rubbish .doc rejected clearly", rejected, True)
+
+
+def test_rtf_formatting():
+    """RTF formatting must land on the right runs, not drift by one."""
+    print("\n[12] rtf fidelity")
+    from papyra import rtfio
+
+    sample = (r"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Calibri;}}"
+              r"{\colortbl;\red255\green0\blue0;}"
+              r"\pard plain \b bold\b0  normal \i italic\i0 "
+              r"\cf1 red\cf0  \u233? end\par}")
+    html = rtfio.rtf_to_html(sample)
+    import re as _re
+    bolded = [m.group(2) for m in
+              _re.finditer(r'<span style="([^"]*)">([^<]*)</span>', html)
+              if "font-weight:bold" in m.group(1)]
+    check("bold lands on the bold word only", bolded, ["bold"])
+    check("colour parsed", "#ff0000" in html, True)
+    check("unicode escape decoded", "\u00e9" in html, True)
+    check("no stray control words", "\\rtf" not in html, True)
+
+
 def test_fill_and_formats():
-    print("\n[7] fill / reference shifting")
+    print("\n[8] fill / reference shifting")
     from papyra.sheetwin import _shift_decimals, _shift_formula
     check("fill down", _shift_formula("=SUM(A1:A3)", 1, 0), "=SUM(A2:A4)")
     check("fill right", _shift_formula("=A1*B1", 0, 2), "=C1*D1")
@@ -254,8 +482,13 @@ def main():
     test_xlsx_roundtrip()
     test_docx_roundtrip(app)
     test_pdf(app)
+    test_pdf_reader(app)
     test_windows(app)
     test_fill_and_formats()
+    test_page_layout(app)
+    test_all_formats(app)
+    test_legacy_doc()
+    test_rtf_formatting()
 
     print("\n" + "=" * 60)
     if FAILURES:

@@ -8,13 +8,26 @@ import os
 import re
 import tempfile
 
-DOCX_EXT = {".docx", ".docm", ".dotx"}
-DOC_EXT = {".doc", ".dot", ".rtf", ".odt"}
-TEXT_EXT = {".txt", ".md", ".log"}
-HTML_EXT = {".htm", ".html"}
-ALL_DOC_EXT = DOCX_EXT | DOC_EXT | TEXT_EXT | HTML_EXT
+DOCX_EXT = {".docx", ".docm", ".dotx", ".dotm"}
+LEGACY_EXT = {".doc", ".dot", ".wps"}
+RTF_EXT = {".rtf"}
+ODT_EXT = {".odt", ".ott", ".fodt"}
+TEXT_EXT = {".txt", ".md", ".markdown", ".log", ".csv", ".json", ".xml",
+            ".ini", ".cfg", ".yml", ".yaml", ".py", ".js", ".c", ".h",
+            ".cpp", ".java", ".sql", ".sh", ".bat", ".ps1"}
+HTML_EXT = {".htm", ".html", ".xhtml", ".mht", ".mhtml"}
+DOC_EXT = LEGACY_EXT | RTF_EXT | ODT_EXT          # kept for older callers
+ALL_DOC_EXT = (DOCX_EXT | LEGACY_EXT | RTF_EXT | ODT_EXT | TEXT_EXT
+               | HTML_EXT)
+
+#: every format the writer can open, for file dialogs and associations
+READ_EXT = sorted(ALL_DOC_EXT)
+#: every format the writer can save to
+WRITE_EXT = sorted(DOCX_EXT | RTF_EXT | ODT_EXT | TEXT_EXT | HTML_EXT
+                   | LEGACY_EXT)
 
 EMU_PER_INCH = 914400
+LIST_MARK = "\x00LIST:"
 _HEADING_SIZES = {1: 20, 2: 16, 3: 14, 4: 12, 5: 11, 6: 11}
 
 
@@ -34,6 +47,7 @@ def docx_to_html(path: str) -> str:
             body.append(_para_to_html(block, document, media_dir))
         else:
             body.append(_table_to_html(block, document, media_dir))
+    body = _merge_lists(body)
     sec = document.sections[0] if document.sections else None
     margin = "1in"
     if sec is not None and sec.left_margin is not None:
@@ -95,24 +109,108 @@ def _para_to_html(para, document, media_dir) -> str:
         return (f'<h{heading}{style_attr or ""}>'
                 f'<span style="font-size:{size}pt">{inner}</span></h{heading}>')
     if list_kind:
-        tag = "ul" if list_kind == "bullet" else "ol"
-        return f"<{tag}><li{style_attr}>{inner}</li></{tag}>"
+        kind, level = list_kind
+        tag = "ul" if kind == "bullet" else "ol"
+        # marked up so neighbouring items can be merged into a single list
+        return f"{LIST_MARK}{tag}:{level}\x00<li{style_attr}>{inner}</li>"
     return f"<p{style_attr}>{inner}</p>"
 
 
+def _merge_lists(blocks: list[str]) -> list[str]:
+    """Join runs of list items so a bulleted list is one <ul>, not one per
+    item - Word numbers a broken-up list from 1 again, which looked wrong."""
+    out: list[str] = []
+    open_stack: list[tuple[str, int]] = []
+
+    def close_to(depth: int):
+        while len(open_stack) > depth:
+            tag, _ = open_stack.pop()
+            out.append(f"</{tag}>")
+
+    for block in blocks:
+        if not block.startswith(LIST_MARK):
+            close_to(0)
+            out.append(block)
+            continue
+        header, item = block[len(LIST_MARK):].split("\x00", 1)
+        tag, level = header.split(":", 1)
+        level = int(level)
+        # leaving a deeper level closes the lists we opened for it
+        while len(open_stack) > level + 1:
+            close_to(len(open_stack) - 1)
+        # a bulleted list after a numbered one at the same depth starts anew
+        if len(open_stack) == level + 1 and open_stack[-1][0] != tag:
+            close_to(level)
+        while len(open_stack) < level + 1:
+            open_stack.append((tag, level))
+            out.append(f"<{tag}>")
+        out.append(item)
+    close_to(0)
+    return out
+
+
 def _list_kind(para, style_name):
+    """Return (kind, level) for a list paragraph, else None."""
+    numpr = None
     try:
-        numpr = para._p.pPr.numPr if para._p.pPr is not None else None
+        if para._p.pPr is not None:
+            numpr = para._p.pPr.numPr
     except AttributeError:
         numpr = None
     if numpr is None and "List" not in style_name:
         return None
+
+    level = 0
+    if numpr is not None:
+        ilvl = numpr.find(f"{W_NS}ilvl")
+        if ilvl is not None:
+            try:
+                level = max(0, min(8, int(ilvl.get(f"{W_NS}val") or 0)))
+            except (TypeError, ValueError):
+                level = 0
+
     lowered = style_name.lower()
+    kind = "bullet"
     if "number" in lowered:
-        return "number"
-    if "bullet" in lowered or numpr is not None:
-        return "bullet"
-    return "bullet"
+        kind = "number"
+    elif numpr is not None:
+        kind = _numbering_kind(para, numpr, kind)
+    return kind, level
+
+
+def _numbering_kind(para, numpr, default="bullet"):
+    """Look the list's format up in numbering.xml so numbered lists that use
+    the plain "List Paragraph" style still come out numbered."""
+    try:
+        num_id_el = numpr.find(f"{W_NS}numId")
+        ilvl_el = numpr.find(f"{W_NS}ilvl")
+        if num_id_el is None:
+            return default
+        num_id = int(num_id_el.get(f"{W_NS}val"))
+        level = int(ilvl_el.get(f"{W_NS}val")) if ilvl_el is not None else 0
+        numbering = para.part.numbering_part.element
+        for num in numbering.findall(f"{W_NS}num"):
+            if int(num.get(f"{W_NS}numId")) != num_id:
+                continue
+            abstract = num.find(f"{W_NS}abstractNumId")
+            if abstract is None:
+                break
+            aid = abstract.get(f"{W_NS}val")
+            for anum in numbering.findall(f"{W_NS}abstractNum"):
+                if anum.get(f"{W_NS}abstractNumId") != aid:
+                    continue
+                for lvl in anum.findall(f"{W_NS}lvl"):
+                    if int(lvl.get(f"{W_NS}ilvl") or 0) != level:
+                        continue
+                    fmt = lvl.find(f"{W_NS}numFmt")
+                    value = fmt.get(f"{W_NS}val") if fmt is not None else ""
+                    if value in ("bullet", "none"):
+                        return "bullet"
+                    if value:
+                        return "number"
+    except Exception:
+        return default
+    return default
 
 
 def _run_to_html(run, document, media_dir) -> str:
@@ -445,31 +543,42 @@ def _add_image(out_doc, para, img_fmt, qdoc):
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QImage, QTextDocument
 
+    from PySide6.QtCore import QBuffer, QByteArray
+    from PySide6.QtGui import QPixmap
+
     name = img_fmt.name()
     data = None
-    if name.startswith("file:///") or os.path.exists(name.replace("file:///", "")):
-        path = name.replace("file:///", "")
-        if os.path.exists(path):
-            with open(path, "rb") as fh:
-                data = fh.read()
+    local = name[8:] if name.startswith("file:///") else name
+    if local and os.path.exists(local):
+        with open(local, "rb") as fh:
+            data = fh.read()
+
     if data is None:
-        res = qdoc.resource(QTextDocument.ImageResource, QUrl(name))
-        img = QImage(res) if not isinstance(res, QImage) else res
-        if isinstance(res, (bytes, bytearray)):
+        res = qdoc.resource(QTextDocument.ResourceType.ImageResource, QUrl(name))
+        image = None
+        if isinstance(res, QImage):
+            image = res
+        elif isinstance(res, QPixmap):
+            # Qt hands pixmaps back for pasted pictures; QImage(QPixmap)
+            # is not a valid constructor and used to crash the save
+            image = res.toImage()
+        elif isinstance(res, (bytes, bytearray)):
             data = bytes(res)
-        elif img is not None and not img.isNull():
-            buf = io.BytesIO()
-            tmp = tempfile.mktemp(suffix=".png")
-            img.save(tmp, "PNG")
-            with open(tmp, "rb") as fh:
-                data = fh.read()
+        elif isinstance(res, QByteArray):
+            data = bytes(res.data())
+        elif res is not None:
             try:
-                os.remove(tmp)
-            except OSError:
-                pass
+                image = QImage(res)
+            except TypeError:
+                image = None
+        if data is None and image is not None and not image.isNull():
+            buffer = QBuffer()
+            buffer.open(QBuffer.OpenModeFlag.ReadWrite)
+            image.save(buffer, "PNG")
+            data = bytes(buffer.data())
     if not data:
         return
-    stream = __import__("io").BytesIO(data)
+    stream = io.BytesIO(data)
     width = img_fmt.width()
     try:
         if width:
@@ -522,67 +631,287 @@ def _shade_cell(cell, hexcolor):
 # entry points
 # ==========================================================================
 def load_html(path: str) -> tuple[str, str]:
-    """Return (html, note) for any supported document format."""
+    """Return (html, note) for any supported document format.
+
+    *note* is a short, user-facing remark about anything that could not be
+    carried over - empty when the file came through intact.
+    """
     ext = os.path.splitext(path)[1].lower()
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"There is no file at {path}")
+    if os.path.getsize(path) == 0:
+        return _wrap_body("<p><br></p>"), "This file is empty."
+
     if ext in DOCX_EXT:
-        return docx_to_html(path), ""
-    if ext in TEXT_EXT:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-        body = "".join(f"<p>{html.escape(line) or '<br>'}</p>"
-                       for line in text.splitlines()) or "<p></p>"
-        return ("<html><body style=\"font-family:Consolas;font-size:11pt\">"
-                + body + "</body></html>", "")
+        return _load_docx(path)
+    if ext in RTF_EXT:
+        from . import rtfio
+        with open(path, "rb") as fh:
+            return rtfio.rtf_to_html(fh.read()), ""
+    if ext in ODT_EXT:
+        from . import odtio
+        return odtio.odt_to_html(path), ""
+    if ext in LEGACY_EXT:
+        return _load_legacy(path)
     if ext in HTML_EXT:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            return fh.read(), ""
-    if ext in DOC_EXT:
+        return _load_text_file(path, as_html=True), ""
+    if ext in TEXT_EXT:
+        return _load_text_file(path), ""
+
+    # unknown extension: sniff the content rather than refuse outright
+    return _load_by_content(path, ext)
+
+
+def _wrap_body(body: str, font="Calibri", size="11pt") -> str:
+    return ("<html><head><meta charset='utf-8'></head>"
+            f"<body style=\"font-family:{font};font-size:{size}\">"
+            + body + "</body></html>")
+
+
+def _text_to_html(text: str, mono=False) -> str:
+    body = "".join(f"<p>{html.escape(line) or '<br>'}</p>"
+                   for line in text.splitlines()) or "<p><br></p>"
+    return _wrap_body(body, "Consolas" if mono else "Calibri")
+
+
+def _read_text(path: str) -> str:
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    for encoding in ("utf-8-sig", "utf-8", "utf-16", "cp1252", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _load_text_file(path: str, as_html=False) -> str:
+    text = _read_text(path)
+    if as_html:
+        return text
+    mono = os.path.splitext(path)[1].lower() not in (".txt", ".md", ".log")
+    return _text_to_html(text, mono=mono)
+
+
+def _load_docx(path: str) -> tuple[str, str]:
+    """Open a .docx.
+
+    A file named .docx is not always a .docx. People rename text files,
+    download half a file, or hand over a Word 97 document with the wrong
+    extension. Work out what the bytes actually are and open that, rather
+    than throwing python-docx's "Package not found" at the user.
+    """
+    import zipfile
+
+    if not zipfile.is_zipfile(path):
+        return _load_mislabelled(path)
+    try:
+        return docx_to_html(path), ""
+    except Exception as exc:
+        try:
+            return _salvage_docx(path)
+        except Exception:
+            raise _friendly_docx_error(path, exc) from exc
+
+
+def _load_mislabelled(path: str) -> tuple[str, str]:
+    """A .docx that is not a zip: open whatever it really is."""
+    name = os.path.basename(path)
+    with open(path, "rb") as fh:
+        head = fh.read(512)
+
+    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        html_text, _note = _load_legacy(path)
+        return (html_text,
+                f"“{name}” is really a Word 97-2003 document with a "
+                ".docx name. Opened it anyway - save it to store it properly.")
+    if head[:5] == b"{\\rtf":
+        from . import rtfio
+        with open(path, "rb") as fh:
+            return (rtfio.rtf_to_html(fh.read()),
+                    f"“{name}” is really a Rich Text file with a "
+                    ".docx name. Opened it anyway.")
+    if head.lstrip()[:5].lower() in (b"<html", b"<!doc"):
+        return (_load_text_file(path, as_html=True),
+                f"“{name}” is really a web page with a .docx name. "
+                "Opened it anyway.")
+    if b"\x00" not in head:
+        # plain text under a .docx name - just open it
+        return (_load_text_file(path),
+                f"“{name}” is a plain text file with a .docx name. "
+                "Opened as text - use Save As to make it a real Word file.")
+
+    raise ValueError(
+        f"“{name}” is not a Word document.\n\n"
+        "A .docx file is a zip archive, and this file is not one. It may "
+        "have been renamed from another format, or only partly downloaded.")
+
+
+def _salvage_docx(path: str) -> tuple[str, str]:
+    """Pull the text straight out of word/document.xml.
+
+    python-docx refuses files with unexpected parts or broken relationships;
+    the body text is usually perfectly fine, so read it ourselves rather
+    than tell the user their document cannot be opened.
+    """
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    with zipfile.ZipFile(path) as zf:
+        name = "word/document.xml"
+        if name not in zf.namelist():
+            candidates = [n for n in zf.namelist()
+                          if n.endswith("document.xml")]
+            if not candidates:
+                raise ValueError("no document part")
+            name = candidates[0]
+        xml = zf.read(name)
+
+    root = ET.fromstring(xml)
+    blocks = []
+    for para in root.iter(f"{W_NS}p"):
+        runs = []
+        for node in para.iter():
+            if node.tag == f"{W_NS}t":
+                runs.append(html.escape(node.text or ""))
+            elif node.tag == f"{W_NS}tab":
+                runs.append("&nbsp;&nbsp;&nbsp;&nbsp;")
+            elif node.tag in (f"{W_NS}br", f"{W_NS}cr"):
+                runs.append("<br>")
+        text = "".join(runs)
+        style = para.find(f"{W_NS}pPr/{W_NS}pStyle")
+        name_attr = style.get(f"{W_NS}val") if style is not None else ""
+        m = re.match(r"Heading(\d)", name_attr or "")
+        if m:
+            blocks.append(f"<h{m.group(1)}>{text or '<br>'}</h{m.group(1)}>")
+        else:
+            blocks.append(f"<p>{text or '<br>'}</p>")
+    if not blocks:
+        raise ValueError("no paragraphs found")
+    return (_wrap_body("".join(blocks)),
+            "Recovered mode: this file's structure is damaged, so Papyra "
+            "read the text directly. Pictures and formatting were not "
+            "recovered - save it under a new name to repair it.")
+
+
+def _load_legacy(path: str) -> tuple[str, str]:
+    """Word 97-2003. Read it ourselves; only use a converter if one is
+    genuinely installed and our own reader could not cope."""
+    from . import docbin
+
+    # a .doc is not always an OLE2 file: Word, WordPad and Papyra itself
+    # all write Rich Text under the .doc name, so check before parsing
+    with open(path, "rb") as fh:
+        head = fh.read(8)
+    if head[:5] == b"{\\rtf":
+        from . import rtfio
+        with open(path, "rb") as fh:
+            return rtfio.rtf_to_html(fh.read()), ""
+    if head[:4] == b"PK\x03\x04":
+        return _load_docx(path)
+
+    try:
+        return (docbin.doc_to_html(path),
+                "Opened a Word 97-2003 document. Text, paragraphs and layout "
+                "are read directly; the original's character styling is not "
+                "stored in a readable form. Save as .docx to keep edits.")
+    except Exception as exc:
         from .comio import ConversionUnavailable, convert_legacy
         try:
             tmp = convert_legacy(path, ".docx")
-            try:
-                return docx_to_html(tmp), ""
-            finally:
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
         except ConversionUnavailable:
-            from .comio import extract_doc_text
-            text = extract_doc_text(path)
-            if not text.strip():
-                raise
-            body = "".join(f"<p>{html.escape(line) or '<br>'}</p>"
-                           for line in text.splitlines())
-            return ("<html><body>" + body + "</body></html>",
-                    "Opened in recovery mode: only plain text could be read from "
-                    "this legacy .doc file. Install LibreOffice (free) "
-                    "for full fidelity, or save this file as .docx.")
-    raise ValueError(f"Unsupported document format: {ext}")
-
-
-def save_document(qdoc, path: str, page=None):
-    ext = os.path.splitext(path)[1].lower()
-    if ext in DOCX_EXT:
-        qdocument_to_docx(qdoc, path, page)
-    elif ext in TEXT_EXT:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(qdoc.toPlainText())
-    elif ext in HTML_EXT:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(qdoc.toHtml())
-    elif ext in DOC_EXT:
-        from .comio import _temp_path, convert_legacy
-        import shutil
-        tmp = _temp_path(".docx")
-        qdocument_to_docx(qdoc, tmp, page)
+            raise ValueError(
+                f"“{os.path.basename(path)}” could not be read: {exc}") from exc
         try:
-            produced = convert_legacy(tmp, ext)
-            shutil.move(produced, path)
+            return docx_to_html(tmp), ""
         finally:
             try:
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+def _load_by_content(path: str, ext: str) -> tuple[str, str]:
+    """Last resort for an unknown extension: work out what it really is."""
+    import zipfile
+    with open(path, "rb") as fh:
+        head = fh.read(512)
+
+    if head[:4] == b"PK\x03\x04" and zipfile.is_zipfile(path):
+        names = set(zipfile.ZipFile(path).namelist())
+        if "word/document.xml" in names:
+            return _load_docx(path)
+        if "content.xml" in names:
+            from . import odtio
+            return odtio.odt_to_html(path), ""
+    if head[:5] == b"{\\rtf":
+        from . import rtfio
+        with open(path, "rb") as fh:
+            return rtfio.rtf_to_html(fh.read()), ""
+    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return _load_legacy(path)
+    if head.lstrip()[:5].lower() in (b"<html", b"<!doc"):
+        return _load_text_file(path, as_html=True), ""
+    if b"\x00" not in head:
+        return (_load_text_file(path),
+                f"Opened as plain text - Papyra does not know the "
+                f"“{ext or 'missing'}” format.")
+    raise ValueError(
+        f"Papyra cannot open “{os.path.basename(path)}”.\n\n"
+        "It is not a document, a spreadsheet or a PDF. Supported document "
+        "formats: .docx .doc .rtf .odt .txt .md .html")
+
+
+def save_document(qdoc, path: str, page=None):
+    """Save the editor's document in whichever format *path* names."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in DOCX_EXT:
+        qdocument_to_docx(qdoc, path, page)
+    elif ext in RTF_EXT:
+        from . import rtfio
+        rtfio.save_rtf(qdoc, path, page)
+    elif ext in ODT_EXT:
+        from . import odtio
+        odtio.save_odt(qdoc, path, page)
+    elif ext in LEGACY_EXT:
+        _save_legacy(qdoc, path, page)
+    elif ext in HTML_EXT:
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(qdoc.toHtml())
+    elif ext == ".pdf":
+        from .pdfexport import PageSetup, export_qdocument_pdf
+        export_qdocument_pdf(qdoc, path, page or PageSetup(),
+                             os.path.basename(path))
+    elif ext in TEXT_EXT or ext == "":
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(qdoc.toPlainText())
     else:
-        raise ValueError(f"Unsupported document format: {ext}")
+        raise ValueError(
+            f"Papyra cannot save as “{ext}”.\n\nChoose one of: "
+            ".docx .rtf .odt .doc .html .txt .pdf")
+
+
+def _save_legacy(qdoc, path: str, page=None) -> None:
+    """Write a .doc.
+
+    A real converter is used when one is installed. Otherwise Papyra writes
+    Rich Text under the .doc name: Word, WordPad and LibreOffice all open
+    that correctly, which beats refusing to save the user's work.
+    """
+    from . import comio, rtfio
+    if comio.converter_available():
+        tmp = comio._temp_path(".docx")
+        try:
+            qdocument_to_docx(qdoc, tmp, page)
+            produced = comio.convert_legacy(tmp, os.path.splitext(path)[1].lower())
+            import shutil
+            shutil.move(produced, path)
+            return
+        except Exception:
+            pass
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    rtfio.save_rtf(qdoc, path, page)
