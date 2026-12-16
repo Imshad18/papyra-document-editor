@@ -531,6 +531,84 @@ def test_code_blocks(app):
     canvas.close()
 
 
+
+def test_cell_arrow_keys(app):
+    """Typing in a cell then pressing an arrow must store it and move on."""
+    print("\n[14] spreadsheet cell editing")
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    from papyra.app import AppContext
+    from papyra.sheetwin import SheetWindow
+
+    window = SheetWindow(AppContext(app))
+    window.resize(1100, 700)
+    window.show()
+    app.processEvents()
+    view = window.view
+    sheet = window.wb.sheets[0]
+
+    def send(widget, key, text=""):
+        widget.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, key,
+                                       Qt.KeyboardModifier.NoModifier, text))
+        app.processEvents()
+
+    def where():
+        index = view.currentIndex()
+        return (index.row(), index.column())
+
+    def stored(row, column):
+        """What the cell holds, as a number when it is one."""
+        cell = sheet.cell(row, column)
+        if cell is None:
+            return None
+        try:
+            return float(cell.raw)
+        except (TypeError, ValueError):
+            return cell.raw
+
+    view.setCurrentIndex(window.model.index(0, 0))
+    app.processEvents()
+
+    send(view, Qt.Key.Key_A, "5")
+    editor = QApplication.focusWidget()
+    check("typing opens the cell editor", editor.text(), "5")
+    send(editor, Qt.Key.Key_Right)
+    check("Right stores the value", stored(0, 0), 5.0)
+    check("Right moves to the next cell", where(), (0, 1))
+
+    send(view, Qt.Key.Key_A, "7")
+    send(QApplication.focusWidget(), Qt.Key.Key_Down)
+    check("Down stores the value", stored(0, 1), 7.0)
+    check("Down moves a row", where(), (1, 1))
+
+    # F2 is edit mode: the arrows belong to the caret there
+    view.setCurrentIndex(window.model.index(0, 0))
+    app.processEvents()
+    send(view, Qt.Key.Key_F2)
+    editor = QApplication.focusWidget()
+    editor.setText("12345")
+    editor.setCursorPosition(5)
+    send(editor, Qt.Key.Key_Left)
+    check("F2 keeps the arrows in the text", editor.cursorPosition(), 4)
+    check("F2 does not move the selection", where(), (0, 0))
+
+    # half-typed formulas must never be committed by an arrow key
+    view.setCurrentIndex(window.model.index(3, 0))
+    app.processEvents()
+    send(view, Qt.Key.Key_Equal, "=")
+    editor = QApplication.focusWidget()
+    editor.setText("=A1+")
+    editor.setCursorPosition(4)
+    send(editor, Qt.Key.Key_Left)
+    check("a formula keeps the arrows in the text",
+          editor.cursorPosition(), 3)
+    check("a formula is not committed by an arrow", where(), (3, 0))
+    # closing a changed workbook would prompt to save and block the run
+    window.wb.modified = False
+    window.close()
+
+
 def test_fill_and_formats():
     print("\n[8] fill / reference shifting")
     from papyra.sheetwin import _shift_decimals, _shift_formula
@@ -558,6 +636,7 @@ def main():
     test_legacy_doc()
     test_rtf_formatting()
     test_code_blocks(app)
+    test_cell_arrow_keys(app)
 
     print("\n" + "=" * 60)
     if FAILURES:
